@@ -743,7 +743,11 @@ class AgenticDirectorEngine:
 
     def _resolve_music_provider(self, spec: DirectorRunSpec) -> ActMusicBedProvider | None:
         if spec.music_mode == "off":
-            return None
+            return resolve_live_music_provider(
+                self.settings,
+                music_mode="off",
+                offline_fixture=spec.offline_fixture,
+            )
         if self.music_provider is not None:
             return self.music_provider
         return resolve_live_music_provider(
@@ -1058,8 +1062,9 @@ class AgenticDirectorEngine:
             if emit_event is not None:
                 emit_event(event_type, stage, payload)
 
-        # Enforce Fable (e) & (j) voice policy up front before any paid work runs
+        # Enforce Fable (e) & (j) voice policy and Owner Music Policy (2026-12-14) up front before any paid work runs.
         voice_policy = VoicePolicyValidator(spec.voice_model, spec.voice_id)
+        live_music = self._resolve_music_provider(spec)
         log = ProductionLog(run_id=rid, model=spec.model, repair_model=spec.repair_model)
 
         brain = self._resolve_brain(spec, budget=cost_budget, cost_log=log.cost_log, run_id=rid)
@@ -1765,7 +1770,6 @@ class AgenticDirectorEngine:
 
         # 9. Master Audio Mix + TV-Range bt709 Publish Master Encode (Fable f & h)
         _start_task("edit")
-        live_music = self._resolve_music_provider(spec)
         music_fallback_notes: list[str] = []
 
         def _live_music_bed(act_idx: int, mood: str, bed_dur: float, bed_path: Path) -> dict[str, Any]:
@@ -1781,11 +1785,11 @@ class AgenticDirectorEngine:
                 idempotency_key=f"{rid}:music:act{act_idx}",
             )
             if bed_res.fallback_used:
-                music_fallback_notes.append(f"Act {act_idx} music fell back to CC0 ({bed_res.fallback_reason})")
+                music_fallback_notes.append(f"Act {act_idx} music fell back ({bed_res.fallback_reason})")
                 log.decisions.append(
                     {
                         "stage": "edit",
-                        "action": "music_fallback_cc0",
+                        "action": "music_fallback",
                         "act_index": act_idx,
                         "reason": bed_res.fallback_reason,
                     }
@@ -1797,6 +1801,20 @@ class AgenticDirectorEngine:
                 "commercial_license": bed_res.commercial_license,
                 "commercial_allowed": bed_res.commercial_allowed,
                 "fallback_used": bed_res.fallback_used,
+                "fallback_reason": bed_res.fallback_reason,
+                "cost_usd": bed_res.cost_usd,
+                "track_id": bed_res.track_id,
+                "title": bed_res.title,
+                "channel": bed_res.channel,
+                "source_url": bed_res.source_url,
+                "license_id": bed_res.license_id,
+                "license_url": bed_res.license_url,
+                "attribution": bed_res.attribution,
+                "attribution_required": bed_res.attribution_required,
+                "bpm": bed_res.bpm,
+                "track_duration_s": bed_res.track_duration_s,
+                "mood_tags": list(bed_res.mood_tags),
+                "content_id_risk": bed_res.content_id_risk,
             }
 
         master_wav, audio_report = mix_master_audio(
@@ -1809,12 +1827,24 @@ class AgenticDirectorEngine:
             single_model_consistent=voice_policy.is_consistent,
             scene_qcs=scene_qcs,
             music_bed_fn=_live_music_bed if live_music is not None else None,
-            include_music=(spec.music_mode != "off"),
+            include_music=True,
         )
         log.audio_qc = audio_report
         if live_music is not None:
             log.ops_notes.append(
-                f"Music mode={spec.music_mode} via {live_music.name} ({len(audio_report.act_music_beds)} act beds)."
+                f"Music mode={spec.music_mode} via {live_music.name} ({len(audio_report.act_music_beds)} act beds, "
+                f"music_lufs={audio_report.music_lufs}, audible_in_gaps={audio_report.audible_in_gaps})."
+            )
+        if audio_report.music_remix_attempts > 0:
+            log.decisions.append(
+                {
+                    "stage": "edit",
+                    "action": "music_audibility_remix",
+                    "remix_attempts": audio_report.music_remix_attempts,
+                    "music_lufs": audio_report.music_lufs,
+                    "music_under_vo_lufs": audio_report.music_under_vo_lufs,
+                    "music_in_gaps_lufs": audio_report.music_in_gaps_lufs,
+                }
             )
         for note in music_fallback_notes:
             log.ops_notes.append(note)
@@ -1897,6 +1927,7 @@ class AgenticDirectorEngine:
             master_mp4=master_mp4,
             master_probe=master_probe,
             out_dir=output_dir,
+            act_music_beds=audio_report.act_music_beds,
         )
         log.publish_kit = kit
         log.not_verified = [

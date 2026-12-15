@@ -20,6 +20,7 @@ from video_studio.agentic_director.engine import (
     AgenticDirectorEngine,
     FakeDirectorBrain,
 )
+from video_studio.agentic_director.live_audio import CC0BundledMusicBedProvider
 from video_studio.agentic_director.models import (
     BeatItem,
     DirectorRunSpec,
@@ -395,6 +396,7 @@ def test_15s_still_scene_end_to_end_motion_split_and_budget_fallback(tmp_path: P
         brain=_LongStillBrain(),
         media_provider=OfflineFixtureMediaProvider(simulated_cost_usd=0.05),
         vision_critic=DeterministicVisionCritic(),
+        music_provider=CC0BundledMusicBedProvider(),
     )
     spec = DirectorRunSpec(
         brief="Why the U.S. House has been frozen at 435 seats since 1929",
@@ -534,6 +536,7 @@ def test_pacing_defects_trigger_refine_loop_and_recover(tmp_path: Path, mode: st
         media_provider=OfflineFixtureMediaProvider(),
         vision_critic=DeterministicVisionCritic(),
         chromium_capture_fn=fake_capture,
+        music_provider=CC0BundledMusicBedProvider(),
     )
     spec = DirectorRunSpec(
         brief="Why the U.S. House has been frozen at 435 seats since 1929",

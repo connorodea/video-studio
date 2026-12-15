@@ -23,6 +23,7 @@ from video_studio.agentic_director.brain import (
     parse_and_repair_json,
 )
 from video_studio.agentic_director.engine import AgenticDirectorEngine
+from video_studio.agentic_director.live_audio import CC0BundledMusicBedProvider
 from video_studio.agentic_director.models import (
     DirectorRunSpec,
     StoryboardScene,
@@ -723,6 +724,7 @@ def test_live_critic_to_refine_loop_and_budget_aware_halt(tmp_path: Path):
         media_provider=OfflineFixtureMediaProvider(simulated_cost_usd=0.05),
         vision_critic=critic,
         chromium_capture_fn=_fake_chromium_capture,
+        music_provider=CC0BundledMusicBedProvider(),
     )
     spec = DirectorRunSpec(
         brief="Why the U.S. House has been frozen at 435 seats since 1929",
@@ -762,6 +764,7 @@ def test_live_critic_to_refine_loop_and_budget_aware_halt(tmp_path: Path):
         brain=brain2,
         media_provider=OfflineFixtureMediaProvider(simulated_cost_usd=0.05),
         vision_critic=critic2,
+        music_provider=CC0BundledMusicBedProvider(),
     )
     spec2 = DirectorRunSpec(
         brief="Why the U.S. House has been frozen at 435 seats since 1929",
@@ -842,6 +845,7 @@ def test_director_live_run_script_in_process_with_mock_transport_and_fake_chromi
         http_client=http,
         research_http_client=research_http,
         media_provider=OfflineFixtureMediaProvider(simulated_cost_usd=0.05),
+        music_provider=CC0BundledMusicBedProvider(),
         chromium_capture_fn=_fake_chromium_capture,
     )
     assert rc == 0

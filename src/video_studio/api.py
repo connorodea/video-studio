@@ -4164,6 +4164,7 @@ from video_studio.media_library_api import router as _media_library_router  # no
 from video_studio.model3d_api import router as _model3d_router  # noqa: E402
 from video_studio.motion_graphics_api import router as _motion_graphics_router  # noqa: E402
 from video_studio.music_api import router as _music_router  # noqa: E402
+from video_studio.music_library_api import router as _music_library_router  # noqa: E402
 from video_studio.music_video_api import router as _music_video_router  # noqa: E402
 from video_studio.post_analytics_api import router as _post_analytics_router  # noqa: E402
 from video_studio.preset_api import router as _preset_router  # noqa: E402
@@ -4264,6 +4265,7 @@ app.include_router(_illustrated_router)
 app.include_router(_localize_router())
 app.include_router(_audio_polish_router)
 app.include_router(_music_router)
+app.include_router(_music_library_router)
 app.include_router(_transcript_cuts_router())
 app.include_router(_demo_capture_router)
 app.include_router(_gallery_router)

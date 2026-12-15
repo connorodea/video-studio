@@ -24,6 +24,7 @@ from typing import Any
 
 import httpx
 
+from video_studio.agentic_director.audio_qc import MusicAudibilityError
 from video_studio.agentic_director.brain import BrainError, OpenRouterDirectorBrain
 from video_studio.agentic_director.engine import (
     AgenticDirectorEngine,
@@ -49,6 +50,7 @@ from video_studio.agentic_director.providers import (
 )
 from video_studio.agentic_director.vision_critic import OpenRouterVisionCritic
 from video_studio.config import Settings
+from video_studio.music_library import MusicLibraryEmptyError, MusicLibraryValidationError
 from video_studio.providers.base import ProviderError
 from video_studio.providers.budget import BudgetCapExceeded, CostBudget
 
@@ -120,9 +122,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--voice", default="Charon", help="Stock synthetic voice ID (no marketplace clones)")
     p.add_argument(
         "--music",
-        choices=("auto", "fal", "cc0", "off"),
-        default="auto",
-        help="Act music beds: auto (fal elevenlabs/music with CC0 fallback), fal, cc0, or off",
+        choices=("library", "auto", "cc0", "fal"),
+        default="library",
+        help="Act music beds: library (default, local VS_MUSIC_LIBRARY_DIR), auto (=library), cc0, or fal",
     )
     p.add_argument(
         "--max-narration-attempts",
@@ -294,6 +296,7 @@ def run_live_director(
         research_confirmed=bool(args.research_confirmed),
     )
     plog = result.production_log
+    music_summary = plog.get("music_summary") or {}
     summary = {
         "run_id": result.run_id,
         "status": result.status,
@@ -310,6 +313,12 @@ def run_live_director(
         "cost_per_finished_minute_usd": plog.get("cost_per_finished_minute_usd"),
         "cost_by_step": plog.get("cost_by_step", {}),
         "pacing_summary": plog.get("pacing_summary", {}),
+        "music_tracks": music_summary.get("music_tracks", []),
+        "music_lufs": music_summary.get("music_lufs"),
+        "music_under_vo_lufs": music_summary.get("music_under_vo_lufs"),
+        "music_in_gaps_lufs": music_summary.get("music_in_gaps_lufs"),
+        "audible_in_gaps": bool(music_summary.get("audible_in_gaps", False)),
+        "music_qc_passed": bool(music_summary.get("music_qc_passed", False)),
         "output_dir": result.output_dir,
         "artifact_manifest": result.artifact_manifest,
         "events_count": len(events),
@@ -354,6 +363,9 @@ def main(
         MotionSandboxError,
         VoicePolicyError,
         CommercialLicenseError,
+        MusicLibraryEmptyError,
+        MusicLibraryValidationError,
+        MusicAudibilityError,
         BudgetCapExceeded,
         ProviderError,
         ValueError,
@@ -365,6 +377,7 @@ def main(
             sys.stderr.write(f"Error ({type(exc).__name__}): {exc}\n")
         return 1
 
+    music_summary = result.production_log.get("music_summary") or {}
     payload = {
         "run_id": result.run_id,
         "status": result.status,
@@ -374,6 +387,9 @@ def main(
         "cost_per_finished_minute_usd": result.production_log.get("cost_per_finished_minute_usd"),
         "cost_by_step": result.production_log.get("cost_by_step", {}),
         "pacing_summary": result.production_log.get("pacing_summary", {}),
+        "music_tracks": music_summary.get("music_tracks", []),
+        "music_lufs": music_summary.get("music_lufs"),
+        "audible_in_gaps": bool(music_summary.get("audible_in_gaps", False)),
         "output_dir": result.output_dir,
         "artifact_manifest": result.artifact_manifest,
         "not_verified": result.production_log.get("not_verified", []),

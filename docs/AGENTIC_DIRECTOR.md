@@ -46,9 +46,11 @@ Brief + Format (16:9 | 9:16) + Channel/Style + Budget Cap
    │    • Scores: relevance, composition, legibility, consistency, pacing, hook_strength
    │    • Detects defects (overlaps, clipped_labels, wrapped_headlines, unreadable_text_on_bright_art)
    │    • Triggers bounded `refine_scene` -> `write_motion_code` / prompt rewrite + re-render (up to 3 passes, budget-aware)
-   ├─ Multi-Act Audio Mix & Publish Master (Fable f, h):
-   │    • Distinct act-based music beds via paid `fal-ai/elevenlabs/music` (commercial license recorded) with bundled CC0 1.0 (`ambient-pulse.m4a`) fallback (`--music auto|fal|cc0|off`)
-   │    • VO chain (HPF + compression + presence EQ) + side-chain ducking + `apad` + procedural zero-license SFX -> loudnorm -14.0 LUFS / -1.2 dBTP via the unified `video_studio.audio_polish` mix path
+   ├─ Multi-Act Audio Mix & Publish Master (Fable f, h; Owner Music Policy 2026-12-14):
+   │    • Background music is REQUIRED for every Director video (never ships without music; fails fast at plan time if `VS_MUSIC_LIBRARY_DIR` is empty)
+   │    • Pre-downloaded copyright-free local library (`VS_MUSIC_LIBRARY_DIR`, `--music library` default, `auto` = `library`; never calls ElevenLabs in the default path) managed via `video-studio music library add|list|remove-from-index|verify` and `scripts/music_library_seed.py`
+   │    • Per-act selection by mood/BPM/duration with no repeats within a video unless library < acts, crossfaded looping to act length, and full track + license + attribution recorded in `production_log.json`, `SOURCES.md`, and YouTube description
+   │    • VO chain (HPF + compression + presence EQ) + side-chain ducking + `apad` + procedural zero-license SFX -> loudnorm -14.0 LUFS / -1.2 dBTP via `video_studio.audio_polish`, with audibility QC gate (`-20` to `-24 LUFS` under VO, `>= -30 LUFS` in VO gaps/music-only passages) that automatically re-mixes if inaudible
    │    • Publish master: H.264 High@4.2, `yuv420p`, TV range (`color_range=tv`), `bt709` tags, CRF 18, `+faststart`
    │    • Strict `ffprobe` gate REJECTS full-range (`yuvj420p` / `pc`) masters; `blackdetect` verifies 0 black frames
    ├─ Whole-Video Review (60-frame `overview.jpg` + full transcript)
@@ -79,7 +81,7 @@ All routes require tenant authentication (`Authorization: Bearer <api-key>`) and
 ```bash
 video-studio director run "Why the U.S. House has been frozen at 435 seats since 1929" \
   --format 16:9 --duration 300 --style "Editorial Engraving" --budget 10 \
-  --voice-model fal-ai/gemini-tts:gemini-2.5-pro-tts --voice Charon --music auto --json
+  --voice-model fal-ai/gemini-tts:gemini-2.5-pro-tts --voice Charon --music library --json
 
 video-studio director list --status awaiting_approval --json
 video-studio director status <run_id> --events --json
@@ -114,6 +116,7 @@ Registered on `video-studio-mcp`:
 | `VS_AGENTIC_DIRECTOR_MAX_REVIEW_PASSES` | `3` | Maximum vision-critic fix passes |
 | `VS_AGENTIC_DIRECTOR_LOCAL_TMP_DIR` | *(auto local SSD)* | Local SSD staging dir for Chromium & temp render files |
 | `VS_AGENTIC_DIRECTOR_RENDERER` | `auto` | Motion renderer backend: `chromium` (headless Chromium frame-by-frame), `pillow` (offline/test fallback), or `auto` (`chromium` when Playwright/Chromium is installed; `pillow` for offline fixtures) |
+| `VS_MUSIC_LIBRARY_DIR` | `<VS_DATA_DIR>/music_library` | Local copyright-free Director background music library (48 kHz normalized audio + JSON index) |
 
 ## Standalone In-Process Live Runner
 
@@ -123,7 +126,7 @@ Run the engine directly against real providers without starting the HTTP server:
 uv run python scripts/director_live_run.py \
   --brief "Why the U.S. House has been frozen at 435 seats since 1929" \
   --format 16:9 --duration 180 --budget 15 \
-  --voice-model fal-ai/gemini-tts:gemini-2.5-pro-tts --voice Charon --music auto \
+  --voice-model fal-ai/gemini-tts:gemini-2.5-pro-tts --voice Charon --music library \
   --out-dir ./var/director-live-run
 ```
 | `VS_HIGGSFIELD_API_KEY_ID` / `HIGGSFIELD_API_KEY_ID` | `""` | Higgsfield API key ID (Nano Banana, Seedance) |

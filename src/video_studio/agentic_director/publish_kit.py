@@ -12,7 +12,9 @@ from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont
 
+from video_studio import music_library as ml
 from video_studio import proc
+from video_studio.agentic_director.audio_qc import media_timeout
 from video_studio.agentic_director.models import (
     DirectorFormat,
     FactCheckReport,
@@ -41,7 +43,7 @@ def probe_video(mp4_path: Path, *, timeout_s: float = 30.0) -> dict[str, Any]:
         "-show_streams",
         str(mp4_path),
     ]
-    res = proc.run_bounded(cmd, timeout=timeout_s, cpu_limit=True, text=True)
+    res = proc.run_bounded(cmd, timeout=media_timeout(timeout_s), cpu_limit=True, text=True)
     if res.returncode != 0:
         raise PublishMasterRejectedError(f"ffprobe failed on {mp4_path}: {res.stderr[-300:]}")
     raw = json.loads(res.stdout)
@@ -85,7 +87,7 @@ def detect_black_frames(mp4_path: Path, *, timeout_s: float = 60.0) -> int:
         "null",
         "-",
     ]
-    res = proc.run_bounded(cmd, timeout=timeout_s, cpu_limit=True, text=True)
+    res = proc.run_bounded(cmd, timeout=media_timeout(timeout_s), cpu_limit=True, text=True)
     return len(re.findall(r"black_start:", res.stderr))
 
 
@@ -199,7 +201,7 @@ def encode_publish_master(
         "-shortest",
         str(out_mp4),
     ]
-    res = proc.run_bounded(cmd, timeout=timeout_s, cpu_limit=True, text=True)
+    res = proc.run_bounded(cmd, timeout=media_timeout(timeout_s), cpu_limit=True, text=True)
     if res.returncode != 0 or not out_mp4.is_file():
         raise PublishMasterRejectedError(f"Publish master encode failed: {res.stderr[-400:]}")
 
@@ -322,6 +324,30 @@ def _fmt_chapter_ts(seconds: float) -> str:
     return f"{mins:02d}:{secs:02d}"
 
 
+def _collect_music_credits(
+    act_music_beds: list[dict[str, Any]] | None,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Return deduplicated music track credits and required/provided attribution lines."""
+    if not act_music_beds:
+        return [], []
+    seen_keys: set[str] = set()
+    credits: list[dict[str, Any]] = []
+    attribution_lines: list[str] = []
+    seen_attrs: set[str] = set()
+    for bed in act_music_beds:
+        key = str(bed.get("track_id") or bed.get("source_url") or bed.get("title") or bed.get("model") or "")
+        if not key:
+            key = f"act-{bed.get('act_index')}"
+        if key not in seen_keys:
+            seen_keys.add(key)
+            credits.append(bed)
+        attr_line = ml.format_attribution_line(bed)
+        if attr_line and attr_line not in seen_attrs:
+            seen_attrs.add(attr_line)
+            attribution_lines.append(attr_line)
+    return credits, attribution_lines
+
+
 def build_publish_kit(
     *,
     brief: str,
@@ -332,6 +358,7 @@ def build_publish_kit(
     master_mp4: Path,
     master_probe: dict[str, Any],
     out_dir: Path,
+    act_music_beds: list[dict[str, Any]] | None = None,
 ) -> PublishKit:
     """Write the complete publish kit: verified MP4, 1280x720 thumb, SRT, metadata <=5000 chars, SOURCES.md."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -370,25 +397,35 @@ def build_publish_kit(
         }
     )[:15]
 
+    music_credits, music_attributions = _collect_music_credits(act_music_beds)
     chapter_lines = "\n".join(f"{c['timestamp']} {c['title']}" for c in chapters)
     source_lines = "\n".join(
         f"[{i + 1}] {c.source_title} — {c.source_url}" for i, c in enumerate(claims) if c.source_url
     )
+    music_block = ("Music:\n" + "\n".join(music_attributions)) if music_attributions else ""
     desc_parts = [
         f"{title}\n\n{brief}",
         f"Chapters:\n{chapter_lines}",
         ai_disclosure,
     ]
+    if music_block:
+        desc_parts.append(music_block)
     if source_lines:
         desc_parts.append(f"Sources:\n{source_lines}")
     description = "\n\n".join(desc_parts)
-    # Fable (h): strictly enforce YouTube <= 5,000-char description limit!
+    # Fable (h): enforce YouTube <= 5,000-char description limit while NEVER dropping required Music attributions.
     if len(description) > MAX_YOUTUBE_DESCRIPTION_CHARS:
         footer = (
             "\n\n(Additional sources moved to SOURCES.md / pinned comment "
             "to stay within YouTube's 5,000-character limit.)"
         )
-        description = description[: MAX_YOUTUBE_DESCRIPTION_CHARS - len(footer)].rstrip() + footer
+        if music_block:
+            preserved_tail = f"\n\n{music_block}{footer}"
+            base_without_music = "\n\n".join(p for p in desc_parts if p != music_block)
+            avail = max(0, MAX_YOUTUBE_DESCRIPTION_CHARS - len(preserved_tail))
+            description = (base_without_music[:avail].rstrip() + preserved_tail)[:MAX_YOUTUBE_DESCRIPTION_CHARS]
+        else:
+            description = description[: MAX_YOUTUBE_DESCRIPTION_CHARS - len(footer)].rstrip() + footer
 
     meta_payload = {
         "title": titles[0],
@@ -398,6 +435,7 @@ def build_publish_kit(
         "chapters": chapters,
         "tags": tags,
         "ai_disclosure": ai_disclosure,
+        "music_attributions": music_attributions,
         "master_probe": master_probe,
     }
     metadata_json = out_dir / "metadata.json"
@@ -435,6 +473,23 @@ def build_publish_kit(
             or (f"AI-generated ({s.provider_used})" if s.ai_generated else "Code-drawn graphic")
         )
         src_body.append(f"- `{s.scene_id}` ({s.kind}): {origin}")
+    if music_credits:
+        src_body.append("\n## Music Credits\n")
+        for bed in music_credits:
+            t_title = str(bed.get("title") or bed.get("track_id") or bed.get("model") or "Music Bed")
+            t_channel = str(bed.get("channel") or "").strip()
+            t_lic = str(bed.get("license_id") or bed.get("commercial_license") or bed.get("provider") or "licensed")
+            t_url = str(bed.get("source_url") or "").strip()
+            t_attr = ml.format_attribution_line(bed)
+            line = f"- **{t_title}**"
+            if t_channel:
+                line += f" by {t_channel}"
+            line += f" — License: `{t_lic}`"
+            if t_url:
+                line += f" — {t_url}"
+            src_body.append(line)
+            if t_attr:
+                src_body.append(f"  - Attribution: {t_attr}")
     sources_md.write_text("\n".join(src_body) + "\n", encoding="utf-8")
 
     return PublishKit(

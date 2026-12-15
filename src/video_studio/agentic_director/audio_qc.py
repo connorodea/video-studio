@@ -22,8 +22,26 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from video_studio import audio_polish, proc
 from video_studio.agentic_director.models import AudioQCReport, SceneAudioQC, StoryboardScene
+
+
+def media_timeout(base_s: float) -> float:
+    """Scale an ffmpeg/ffprobe time limit for loaded machines.
+
+    Live run 4 (2026-12-14) died when a 120 s limit expired on a VO concat under load ~100.
+    VS_AGENTIC_DIRECTOR_TIMEOUT_SCALE (default 5) multiplies every Director media-tool limit.
+    """
+    import os
+
+    try:
+        scale = float(os.environ.get("VS_AGENTIC_DIRECTOR_TIMEOUT_SCALE", "5"))
+    except ValueError:
+        scale = 5.0
+    return float(base_s) * max(1.0, scale)
+
 
 TARGET_WPM_MIN = 132.0
 TARGET_WPM_MAX = 158.0
@@ -33,6 +51,32 @@ SCENE_TARGET_LUFS = -17.0
 MASTER_TARGET_LUFS = audio_polish.DEFAULT_TARGET_LUFS
 MASTER_TARGET_DBTP = -1.2
 SAMPLE_RATE = 48000
+
+# Background music audibility targets (Owner policy 2026-12-14):
+# Bed sits ~-20 to -24 LUFS under VO with ducking; music-only passages (intro/outro, VO gaps) >= -30 LUFS.
+MUSIC_PRE_NORM_LUFS = -16.0
+MUSIC_UNDER_VO_TARGET_LUFS = -22.0
+MUSIC_UNDER_VO_MIN_LUFS = -24.5
+MUSIC_UNDER_VO_MAX_LUFS = -19.5
+MUSIC_GAP_MIN_LUFS = -30.0
+MUSIC_DEFAULT_BED_GAIN_DB = -4.0
+MAX_MUSIC_REMIX_ATTEMPTS = 3
+
+
+class MusicAudibilityError(RuntimeError):
+    """Raised when the background music bed is missing, silent, or remains inaudible after re-mix."""
+
+
+@dataclass(frozen=True)
+class MusicAudibilityResult:
+    music_lufs: float | None
+    music_under_vo_lufs: float | None
+    music_in_gaps_lufs: float | None
+    audible_in_gaps: bool
+    passed: bool
+    defects: list[str]
+    recommended_gain_delta_db: float
+
 
 _WORD_RE = re.compile(r"[A-Za-z0-9']+")
 _STYLE_LEAK_PHRASES: tuple[str, ...] = (
@@ -344,7 +388,7 @@ def normalize_scene_audio(
         "pcm_s16le",
         str(paced_wav),
     ]
-    res = proc.run_bounded(cmd, timeout=timeout_s, cpu_limit=True, text=True)
+    res = proc.run_bounded(cmd, timeout=media_timeout(timeout_s), cpu_limit=True, text=True)
     if res.returncode != 0 or not paced_wav.is_file():
         raise RuntimeError(f"Scene audio QC ffmpeg failed for {scene.scene_id}: {res.stderr[-300:]}")
 
@@ -383,6 +427,126 @@ def normalize_scene_audio(
     return out_wav, scaled_timings, new_duration, qc
 
 
+def _read_wav_mono_float(path: Path) -> tuple[np.ndarray, int]:
+    """Read a PCM16 WAV file as mono float32 in [-1, 1]."""
+    with wave.open(str(path), "rb") as wf:
+        sr = wf.getframerate()
+        n_ch = wf.getnchannels()
+        sampwidth = wf.getsampwidth()
+        raw = wf.readframes(wf.getnframes())
+    if sampwidth != 2 or not raw:
+        return np.zeros(0, dtype=np.float32), max(1, sr)
+    arr = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+    if n_ch > 1:
+        usable = (len(arr) // n_ch) * n_ch
+        arr = arr[:usable].reshape(-1, n_ch).mean(axis=1)
+    return arr, max(1, sr)
+
+
+def _rms_db(samples: np.ndarray) -> float | None:
+    if samples.size == 0:
+        return None
+    rms = float(np.sqrt(np.mean(samples * samples)))
+    if rms <= 1e-8:
+        return None
+    return 20.0 * math.log10(rms)
+
+
+def evaluate_music_audibility(
+    music_ducked_wav: Path,
+    vo_wav: Path,
+    *,
+    music_unducked_wav: Path | None = None,
+    master_gain_db: float = 0.0,
+    act_bed_count: int = 1,
+    timeout_s: float = 60.0,
+) -> MusicAudibilityResult:
+    """Measure ducked music bed LUFS under VO and in VO gaps/music-only passages, and enforce audibility QC."""
+    if act_bed_count <= 0 or not music_ducked_wav.is_file():
+        return MusicAudibilityResult(
+            music_lufs=None,
+            music_under_vo_lufs=None,
+            music_in_gaps_lufs=None,
+            audible_in_gaps=False,
+            passed=False,
+            defects=["music_missing"],
+            recommended_gain_delta_db=0.0,
+        )
+
+    raw_music_lufs, _ = measure_loudness(music_ducked_wav, timeout_s=timeout_s)
+    if raw_music_lufs is None or raw_music_lufs <= -60.0:
+        return MusicAudibilityResult(
+            music_lufs=None,
+            music_under_vo_lufs=None,
+            music_in_gaps_lufs=None,
+            audible_in_gaps=False,
+            passed=False,
+            defects=["music_inaudible_silent"],
+            recommended_gain_delta_db=12.0,
+        )
+
+    effective_music_lufs = round(raw_music_lufs + master_gain_db, 2)
+    under_vo_lufs: float = effective_music_lufs
+    in_gaps_lufs: float | None = None
+
+    mus_arr, sr = _read_wav_mono_float(music_ducked_wav)
+    vo_arr, _ = _read_wav_mono_float(vo_wav) if vo_wav.is_file() else (np.zeros(0, dtype=np.float32), sr)
+    win = max(1, int(sr * 0.05))  # 50 ms analysis frames
+    n_frames = min(len(mus_arr), len(vo_arr)) // win if vo_arr.size > 0 else 0
+    full_rms_db = _rms_db(mus_arr)
+
+    if n_frames >= 2 and full_rms_db is not None:
+        mus_frames = mus_arr[: n_frames * win].reshape(n_frames, win)
+        vo_frames = vo_arr[: n_frames * win].reshape(n_frames, win)
+        vo_frame_rms = np.sqrt(np.mean(vo_frames * vo_frames, axis=1) + 1e-16)
+        vo_frame_db = 20.0 * np.log10(vo_frame_rms)
+        active_mask = vo_frame_db > -40.0
+        gap_mask = ~active_mask
+
+        if int(np.sum(active_mask)) >= 1:
+            active_rms_db = _rms_db(mus_frames[active_mask].reshape(-1))
+            if active_rms_db is not None:
+                under_vo_lufs = round(effective_music_lufs + (active_rms_db - full_rms_db), 2)
+
+        if int(np.sum(gap_mask)) >= 3:
+            gap_rms_db = _rms_db(mus_frames[gap_mask].reshape(-1))
+            if gap_rms_db is not None:
+                in_gaps_lufs = round(effective_music_lufs + (gap_rms_db - full_rms_db), 2)
+
+    if in_gaps_lufs is None and music_unducked_wav is not None and music_unducked_wav.is_file():
+        unducked_lufs, _ = measure_loudness(music_unducked_wav, timeout_s=timeout_s)
+        if unducked_lufs is not None and unducked_lufs > -60.0:
+            in_gaps_lufs = round(unducked_lufs + master_gain_db, 2)
+    if in_gaps_lufs is None:
+        in_gaps_lufs = effective_music_lufs
+
+    defects: list[str] = []
+    gain_delta = 0.0
+    if under_vo_lufs < MUSIC_UNDER_VO_MIN_LUFS:
+        defects.append(f"music_too_quiet_under_vo:{under_vo_lufs:.2f}_lufs")
+        gain_delta = round(MUSIC_UNDER_VO_TARGET_LUFS - under_vo_lufs, 2)
+    elif under_vo_lufs > MUSIC_UNDER_VO_MAX_LUFS:
+        defects.append(f"music_too_loud_under_vo:{under_vo_lufs:.2f}_lufs")
+        gain_delta = round(MUSIC_UNDER_VO_TARGET_LUFS - under_vo_lufs, 2)
+
+    audible_in_gaps = in_gaps_lufs >= MUSIC_GAP_MIN_LUFS
+    if not audible_in_gaps:
+        defects.append(f"music_inaudible_in_gaps:{in_gaps_lufs:.2f}_lufs")
+        gap_delta = round(-22.0 - in_gaps_lufs, 2)
+        if gap_delta > gain_delta:
+            gain_delta = gap_delta
+
+    return MusicAudibilityResult(
+        music_lufs=effective_music_lufs,
+        music_under_vo_lufs=under_vo_lufs,
+        music_in_gaps_lufs=in_gaps_lufs,
+        audible_in_gaps=audible_in_gaps,
+        passed=len(defects) == 0,
+        defects=defects,
+        recommended_gain_delta_db=gain_delta,
+    )
+
+
 def mix_master_audio(
     scene_wavs: list[tuple[StoryboardScene, Path, float]],
     out_master_wav: Path,
@@ -396,8 +560,15 @@ def mix_master_audio(
     timeout_s: float = 120.0,
     music_bed_fn: Callable[[int, str, float, Path], dict[str, Any]] | None = None,
     include_music: bool = True,
+    initial_music_gain_db: float = MUSIC_DEFAULT_BED_GAIN_DB,
+    enforce_music_audibility: bool = True,
 ) -> tuple[Path, AudioQCReport]:
-    """Build the master audio mix: VO bus + multi-act music beds + side-chain ducking + apad + SFX + -14 LUFS."""
+    """Build master audio mix: VO bus + multi-act crossfaded music beds + side-chain ducking + apad + SFX + -14 LUFS.
+
+    When `include_music=True`, normalizes the combined music bed to `-16 LUFS` pre-ducking, measures the
+    post-ducking music stem both under VO (`-20` to `-24 LUFS` target) and in music-only gaps (`>= -30 LUFS`),
+    and automatically re-mixes up to 3 attempts if the bed falls outside audibility bounds.
+    """
     work_dir.mkdir(parents=True, exist_ok=True)
     out_master_wav.parent.mkdir(parents=True, exist_ok=True)
 
@@ -425,7 +596,7 @@ def mix_master_audio(
             "pcm_s16le",
             str(vo_raw),
         ],
-        timeout=timeout_s,
+        timeout=media_timeout(timeout_s),
         cpu_limit=True,
         text=True,
     )
@@ -449,7 +620,7 @@ def mix_master_audio(
         cursor += dur
     total_dur = max(1.0, cursor)
 
-    # 2. Generate or synthesize distinct music bed per act (Fable f/step 10: music beds per story act, never one track)
+    # 2. Generate or select distinct music bed per act, crossfade between acts, and pre-normalize to -16 LUFS
     act_beds: list[dict[str, Any]] = []
     bed_paths: list[Path] = []
     music_full = work_dir / "music_full.wav"
@@ -463,6 +634,8 @@ def mix_master_audio(
                 bed_meta = dict(music_bed_fn(act_idx, span["mood"], bed_dur, bed_path) or {})
             else:
                 synthesize_act_music_bed(act_idx, span["mood"], bed_dur, bed_path)
+            if not bed_path.is_file():
+                raise MusicAudibilityError(f"Music bed file missing for act {act_idx}: {bed_path}")
             bed_paths.append(bed_path)
             entry = {
                 "act_index": act_idx,
@@ -474,98 +647,228 @@ def mix_master_audio(
             entry.update(bed_meta)
             act_beds.append(entry)
 
-        music_concat_txt = work_dir / "music_concat.txt"
-        music_concat_txt.write_text("\n".join(f"file '{p.as_posix()}'" for p in bed_paths) + "\n", encoding="utf-8")
-        res = proc.run_bounded(
-            [
+        if not bed_paths:
+            raise MusicAudibilityError("No act music beds were produced for this video")
+
+        music_full_raw = work_dir / "music_full_raw.wav"
+        if len(bed_paths) > 1:
+            cf_cmd = ["ffmpeg", "-y"]
+            for bp in bed_paths:
+                cf_cmd.extend(["-i", str(bp)])
+            cf_filters = [
+                f"[{i}:a]aformat=sample_rates={SAMPLE_RATE}:channel_layouts=stereo[b{i}]" for i in range(len(bed_paths))
+            ]
+            cur = "[b0]"
+            for i in range(1, len(bed_paths)):
+                nxt = f"[mx{i}]"
+                cf_filters.append(f"{cur}[b{i}]acrossfade=d=0.55:c1=tri:c2=tri{nxt}")
+                cur = nxt
+            cf_filters.append(f"{cur}apad=pad_dur=0.6,atrim=duration={total_dur + 0.5:.3f}[musraw]")
+            cf_cmd.extend(
+                [
+                    "-filter_complex",
+                    ";".join(cf_filters),
+                    "-map",
+                    "[musraw]",
+                    "-ar",
+                    str(SAMPLE_RATE),
+                    "-ac",
+                    "2",
+                    "-c:a",
+                    "pcm_s16le",
+                    str(music_full_raw),
+                ]
+            )
+            res = proc.run_bounded(cf_cmd, timeout=media_timeout(timeout_s), cpu_limit=True, text=True)
+        else:
+            res = proc.run_bounded(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-i",
+                    str(bed_paths[0]),
+                    "-af",
+                    f"apad=pad_dur=0.6,atrim=duration={total_dur + 0.5:.3f}",
+                    "-ar",
+                    str(SAMPLE_RATE),
+                    "-ac",
+                    "2",
+                    "-c:a",
+                    "pcm_s16le",
+                    str(music_full_raw),
+                ],
+                timeout=media_timeout(timeout_s),
+                cpu_limit=True,
+                text=True,
+            )
+        if res.returncode != 0 or not music_full_raw.is_file():
+            raise RuntimeError(f"Music concat/crossfade failed: {res.stderr[-300:]}")
+
+        # Pre-normalize combined music bed to -16 LUFS so quiet source files can NEVER produce an inaudible bed.
+        try:
+            mus_norm = audio_polish.normalize_loudness(
+                music_full_raw,
+                music_full,
+                target_i=MUSIC_PRE_NORM_LUFS,
+                target_tp=-1.5,
+                target_lra=9.0,
+                sample_rate=SAMPLE_RATE,
+                timeout_s=max(1, int(math.ceil(timeout_s))),
+            )
+        except audio_polish.AudioPolishError as exc:
+            raise MusicAudibilityError(f"Music bed loudness normalization failed: {exc}") from exc
+        if mus_norm.before.is_silent or mus_norm.after.is_silent or mus_norm.after.input_i <= -60.0:
+            raise MusicAudibilityError(
+                "Music bed audio is silent/inaudible; check source track or add audible tracks to VS_MUSIC_LIBRARY_DIR."
+            )
+
+    # 3. Synthesize one procedural SFX accent and mix VO bus + side-chain ducked music (with apad!) + SFX,
+    # then run final EBU R128 loudness normalization + music audibility QC gate with automatic bounded re-mix.
+    sfx_boom = synthesize_procedural_sfx("sub_boom", work_dir / "sfx_boom.wav")
+    first_delay_ms = int(round((sfx_cues[0]["at_s"] if sfx_cues else 0.1) * 1000))
+    pre_norm_wav = work_dir / "master_pre_norm.wav"
+    music_ducked_wav = work_dir / "music_ducked_stem.wav"
+    music_unducked_wav = work_dir / "music_unducked_stem.wav"
+
+    bed_gain_db = float(initial_music_gain_db)
+    remix_attempts = 0
+    audibility = MusicAudibilityResult(
+        music_lufs=None,
+        music_under_vo_lufs=None,
+        music_in_gaps_lufs=None,
+        audible_in_gaps=False,
+        passed=not include_music,
+        defects=[],
+        recommended_gain_delta_db=0.0,
+    )
+    master_lufs: float | None = None
+    master_peak: float | None = None
+
+    max_attempts = MAX_MUSIC_REMIX_ATTEMPTS if (include_music and enforce_music_audibility) else 1
+    for attempt in range(1, max_attempts + 1):
+        if include_music:
+            # VO chain (HPF 80Hz, 2.5:1 comp, presence EQ) + apad so sidechaincompress NEVER terminates music early.
+            # Gentle 2.5:1 ducking keeps the bed lush (~-20 to -24 LUFS under VO) and full (>= -30 LUFS) in gaps.
+            filter_complex = (
+                f"[0:a]highpass=f=80,acompressor=threshold=-18dB:ratio=2.5:attack=15:release=180,"
+                f"equalizer=f=3200:t=q:w=1.2:g=2,apad=pad_dur=0.5,asplit=2[vo_mix][vo_sc];"
+                f"[1:a]volume={bed_gain_db:.2f}dB,asplit=2[mus_pre_sc][mus_unducked];"
+                f"[mus_pre_sc][vo_sc]sidechaincompress=threshold=0.04:ratio=2.5:attack=25:release=300:makeup=1,"
+                f"asplit=2[mus_duck][mus_tap];"
+                f"[2:a]aformat=channel_layouts=stereo,adelay={first_delay_ms}|{first_delay_ms},volume=-10dB[sfx_in];"
+                f"[vo_mix][mus_duck][sfx_in]amix=inputs=3:duration=first:normalize=0,"
+                f"atrim=duration={total_dur:.3f}[outa];"
+                f"[mus_tap]atrim=duration={total_dur:.3f}[mus_out];"
+                f"[mus_unducked]atrim=duration={total_dur:.3f}[mus_gap_ref]"
+            )
+            mix_cmd = [
                 "ffmpeg",
                 "-y",
-                "-f",
-                "concat",
-                "-safe",
-                "0",
                 "-i",
-                str(music_concat_txt),
-                "-t",
-                f"{total_dur + 0.5:.3f}",
+                str(vo_raw),
+                "-i",
+                str(music_full),
+                "-i",
+                str(sfx_boom),
+                "-filter_complex",
+                filter_complex,
+                "-map",
+                "[outa]",
                 "-ar",
                 str(SAMPLE_RATE),
                 "-ac",
                 "2",
                 "-c:a",
                 "pcm_s16le",
-                str(music_full),
-            ],
-            timeout=timeout_s,
-            cpu_limit=True,
-            text=True,
+                str(pre_norm_wav),
+                "-map",
+                "[mus_out]",
+                "-ar",
+                str(SAMPLE_RATE),
+                "-ac",
+                "2",
+                "-c:a",
+                "pcm_s16le",
+                str(music_ducked_wav),
+                "-map",
+                "[mus_gap_ref]",
+                "-ar",
+                str(SAMPLE_RATE),
+                "-ac",
+                "2",
+                "-c:a",
+                "pcm_s16le",
+                str(music_unducked_wav),
+            ]
+        else:
+            filter_complex = (
+                f"[0:a]highpass=f=80,acompressor=threshold=-18dB:ratio=2.5:attack=15:release=180,"
+                f"equalizer=f=3200:t=q:w=1.2:g=2,apad=pad_dur=0.5[vo_mix];"
+                f"[1:a]aformat=channel_layouts=stereo,adelay={first_delay_ms}|{first_delay_ms},volume=-10dB[sfx_in];"
+                f"[vo_mix][sfx_in]amix=inputs=2:duration=first:normalize=0,"
+                f"atrim=duration={total_dur:.3f}[outa]"
+            )
+            mix_cmd = [
+                "ffmpeg",
+                "-y",
+                "-i",
+                str(vo_raw),
+                "-i",
+                str(sfx_boom),
+                "-filter_complex",
+                filter_complex,
+                "-map",
+                "[outa]",
+                "-ar",
+                str(SAMPLE_RATE),
+                "-ac",
+                "2",
+                "-c:a",
+                "pcm_s16le",
+                str(pre_norm_wav),
+            ]
+
+        res = proc.run_bounded(mix_cmd, timeout=media_timeout(timeout_s), cpu_limit=True, text=True)
+        if res.returncode != 0 or not pre_norm_wav.is_file():
+            raise RuntimeError(f"Master audio mix failed: {res.stderr[-400:]}")
+
+        norm_result = audio_polish.normalize_loudness(
+            pre_norm_wav,
+            out_master_wav,
+            target_i=MASTER_TARGET_LUFS,
+            target_tp=MASTER_TARGET_DBTP,
+            target_lra=7.0,
+            sample_rate=SAMPLE_RATE,
+            timeout_s=max(1, int(math.ceil(timeout_s))),
         )
-        if res.returncode != 0:
-            raise RuntimeError(f"Music concat failed: {res.stderr[-300:]}")
+        master_lufs = None if norm_result.after.is_silent else round(norm_result.after.input_i, 2)
+        master_peak = None if norm_result.after.is_silent else round(norm_result.after.input_tp, 2)
+        if not include_music:
+            break
 
-    # 3. Synthesize one procedural SFX accent and mix VO bus + side-chain ducked music (with apad!) + SFX,
-    # then run final EBU R128 loudness normalization via the shared ``video_studio.audio_polish`` engine.
-    sfx_boom = synthesize_procedural_sfx("sub_boom", work_dir / "sfx_boom.wav")
-    first_delay_ms = int(round((sfx_cues[0]["at_s"] if sfx_cues else 0.1) * 1000))
-    pre_norm_wav = work_dir / "master_pre_norm.wav"
-
-    if include_music:
-        # VO chain (HPF 80Hz, 2.5:1 comp, presence EQ) + apad so sidechaincompress NEVER terminates music early!
-        filter_complex = (
-            f"[0:a]highpass=f=80,acompressor=threshold=-18dB:ratio=2.5:attack=15:release=180,"
-            f"equalizer=f=3200:t=q:w=1.2:g=2,apad=pad_dur=0.5,asplit=2[vo_mix][vo_sc];"
-            f"[1:a]volume=-13.5dB[mus_bed];"
-            f"[mus_bed][vo_sc]sidechaincompress=threshold=0.03:ratio=6:attack=20:release=250[mus_duck];"
-            f"[2:a]aformat=channel_layouts=stereo,adelay={first_delay_ms}|{first_delay_ms},volume=-10dB[sfx_in];"
-            f"[vo_mix][mus_duck][sfx_in]amix=inputs=3:duration=first:normalize=0,"
-            f"atrim=duration={total_dur:.3f}[outa]"
+        master_gain_db = (
+            0.0
+            if (norm_result.before.is_silent or norm_result.after.is_silent)
+            else (norm_result.after.input_i - norm_result.before.input_i)
         )
-        mix_inputs = ["-i", str(vo_raw), "-i", str(music_full), "-i", str(sfx_boom)]
-    else:
-        filter_complex = (
-            f"[0:a]highpass=f=80,acompressor=threshold=-18dB:ratio=2.5:attack=15:release=180,"
-            f"equalizer=f=3200:t=q:w=1.2:g=2,apad=pad_dur=0.5[vo_mix];"
-            f"[1:a]aformat=channel_layouts=stereo,adelay={first_delay_ms}|{first_delay_ms},volume=-10dB[sfx_in];"
-            f"[vo_mix][sfx_in]amix=inputs=2:duration=first:normalize=0,"
-            f"atrim=duration={total_dur:.3f}[outa]"
+        audibility = evaluate_music_audibility(
+            music_ducked_wav,
+            vo_raw,
+            music_unducked_wav=music_unducked_wav,
+            master_gain_db=master_gain_db,
+            act_bed_count=len(act_beds),
+            timeout_s=timeout_s,
         )
-        mix_inputs = ["-i", str(vo_raw), "-i", str(sfx_boom)]
+        if audibility.passed:
+            break
+        if attempt < max_attempts:
+            remix_attempts += 1
+            bed_gain_db = max(-24.0, min(14.0, bed_gain_db + audibility.recommended_gain_delta_db))
+        elif enforce_music_audibility:
+            raise MusicAudibilityError(
+                f"Music audibility QC gate failed after {attempt} attempt(s): {'; '.join(audibility.defects)}"
+            )
 
-    res = proc.run_bounded(
-        [
-            "ffmpeg",
-            "-y",
-            *mix_inputs,
-            "-filter_complex",
-            filter_complex,
-            "-map",
-            "[outa]",
-            "-ar",
-            str(SAMPLE_RATE),
-            "-ac",
-            "2",
-            "-c:a",
-            "pcm_s16le",
-            str(pre_norm_wav),
-        ],
-        timeout=timeout_s,
-        cpu_limit=True,
-        text=True,
-    )
-    if res.returncode != 0 or not pre_norm_wav.is_file():
-        raise RuntimeError(f"Master audio mix failed: {res.stderr[-400:]}")
-
-    norm_result = audio_polish.normalize_loudness(
-        pre_norm_wav,
-        out_master_wav,
-        target_i=MASTER_TARGET_LUFS,
-        target_tp=MASTER_TARGET_DBTP,
-        target_lra=7.0,
-        sample_rate=SAMPLE_RATE,
-        timeout_s=max(1, int(math.ceil(timeout_s))),
-    )
-    master_lufs = None if norm_result.after.is_silent else round(norm_result.after.input_i, 2)
-    master_peak = None if norm_result.after.is_silent else round(norm_result.after.input_tp, 2)
     report = AudioQCReport(
         voice_model=voice_model,
         voice_id=voice_id,
@@ -580,5 +883,12 @@ def mix_master_audio(
         master_peak_dbtp=master_peak,
         target_master_lufs=MASTER_TARGET_LUFS,
         target_master_dbtp=MASTER_TARGET_DBTP,
+        music_lufs=audibility.music_lufs,
+        music_under_vo_lufs=audibility.music_under_vo_lufs,
+        music_in_gaps_lufs=audibility.music_in_gaps_lufs,
+        audible_in_gaps=audibility.audible_in_gaps,
+        music_qc_passed=audibility.passed,
+        music_qc_defects=list(audibility.defects),
+        music_remix_attempts=remix_attempts,
     )
     return out_master_wav, report

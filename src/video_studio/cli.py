@@ -88,6 +88,7 @@ GROUP_MODULES: tuple[str, ...] = (
     "voice_studio",
     "self_avatars",
     "music",
+    "music_library",
     "link_imports",
     "channel_studio",
     "colab",

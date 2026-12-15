@@ -58,7 +58,7 @@ class DirectorRunSpec:
     provider_preferences: list[str] = field(default_factory=lambda: ["fal", "higgsfield", "gemini"])
     voice_model: str = "fal-ai/gemini-tts:gemini-2.5-pro-tts"
     voice_id: str = "Charon"
-    music_mode: Literal["auto", "fal", "cc0", "off"] = "auto"
+    music_mode: Literal["library", "auto", "cc0", "fal", "off"] = "library"
     max_narration_attempts: int = 3
     max_repairs_per_scene: int = 2
     knowledge_cutoff: str = "2026-06-01"
@@ -315,6 +315,13 @@ class AudioQCReport:
     master_peak_dbtp: float | None = None
     target_master_lufs: float = -14.0
     target_master_dbtp: float = -1.2
+    music_lufs: float | None = None
+    music_under_vo_lufs: float | None = None
+    music_in_gaps_lufs: float | None = None
+    audible_in_gaps: bool = False
+    music_qc_passed: bool = True
+    music_qc_defects: list[str] = field(default_factory=list)
+    music_remix_attempts: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -462,6 +469,46 @@ class ProductionLog:
             return None
         return round(self.total_cost_usd / (dur / 60.0), 6)
 
+    @property
+    def music_summary(self) -> dict[str, Any]:
+        aqc = self.audio_qc
+        if aqc is None:
+            return {
+                "music_tracks": [],
+                "music_lufs": None,
+                "music_under_vo_lufs": None,
+                "music_in_gaps_lufs": None,
+                "audible_in_gaps": False,
+                "music_qc_passed": False,
+                "music_remix_attempts": 0,
+            }
+        tracks = [
+            {
+                "act_index": b.get("act_index"),
+                "track_id": b.get("track_id") or b.get("model") or "",
+                "title": b.get("title") or b.get("model") or "",
+                "channel": b.get("channel") or "",
+                "provider": b.get("provider") or "",
+                "license_id": b.get("license_id") or "",
+                "commercial_license": b.get("commercial_license") or "",
+                "source_url": b.get("source_url") or "",
+                "attribution": b.get("attribution") or "",
+                "attribution_required": bool(b.get("attribution_required", False)),
+                "mood": b.get("mood") or "",
+                "bpm": b.get("bpm"),
+            }
+            for b in aqc.act_music_beds
+        ]
+        return {
+            "music_tracks": tracks,
+            "music_lufs": aqc.music_lufs,
+            "music_under_vo_lufs": aqc.music_under_vo_lufs,
+            "music_in_gaps_lufs": aqc.music_in_gaps_lufs,
+            "audible_in_gaps": aqc.audible_in_gaps,
+            "music_qc_passed": aqc.music_qc_passed,
+            "music_remix_attempts": aqc.music_remix_attempts,
+        }
+
     def to_dict(self) -> dict[str, Any]:
         pacing_doc = self.pacing_summary
         if pacing_doc is None:
@@ -490,6 +537,7 @@ class ProductionLog:
             "finished_duration_s": self.finished_duration_s,
             "cost_per_finished_minute_usd": self.cost_per_finished_minute_usd,
             "pacing_summary": pacing_doc,
+            "music_summary": self.music_summary,
             "decisions": list(self.decisions),
             "not_verified": list(self.not_verified),
             "ops_notes": list(self.ops_notes),

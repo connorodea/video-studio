@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **785** `video-studio` commands.
+Auto-generated reference for all **789** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -116,7 +116,7 @@ Global flags work both before and after any subcommand.
 | [`menu`](#menu) | 1 | Open the interactive full-screen app (the default with no command) |
 | [`model3d`](#model3d) | 3 | 3D modeling with Sculta (eval) and Three.js camera shots (shot) |
 | [`motion-graphics`](#motion-graphics) | 11 | Create, preview, and render animated text & diagram motion-graphics scenes |
-| [`music`](#music) | 9 | Commercial-licensed AI music generation (/v1/music/*) |
+| [`music`](#music) | 13 | Commercial-licensed AI music generation (/v1/music/*) |
 | [`music-videos`](#music-videos) | 11 | Music videos with librosa beat-synced cuts and ASR-timed lyric captions |
 | [`opportunities`](#opportunities) | 8 | Rank video opportunities by outlier score, competition, seasonality, and format cost envelopes |
 | [`photo-effects`](#photo-effects) | 6 | Render photo-to-effect MP4 clips from a single image or character |
@@ -3715,7 +3715,7 @@ video-studio director run <brief> --json
 | `--provider` | `string` | no | — | — | Preferred media provider (fal, higgsfield, gemini, colab); repeatable |
 | `--voice-model` | `string` | no | `fal-ai/gemini-tts:gemini-2.5-pro-tts` | — | — |
 | `--voice` | `string` | no | `Charon` | — | Stock synthetic voice id (no marketplace clones) |
-| `--music` | `string` | no | `auto` | `auto`, `fal`, `cc0`, `off` | Act music bed mode: auto (fal elevenlabs/music with CC0 fallback), fal, cc0, or off |
+| `--music` | `string` | no | `library` | `library`, `auto`, `cc0`, `fal` | Act music bed mode: library (default, copyright-free VS_MUSIC_LIBRARY_DIR), auto (=library), cc0, or fal |
 | `--max-review-passes` | `integer` | no | `3` | — | — |
 | `--research-confirmed` | `boolean` | no | `false` | — | — |
 | `--allow-colab` | `boolean` | no | `false` | — | Owner-only Colab GPU backend |
@@ -6771,6 +6771,75 @@ video-studio music generate "Remove filler words" --json
 | `--no-save-to-library` | `boolean` | no | `false` | — | Do not automatically register the generated track in the Tenant Media Library |
 | `--idempotency-key` | `string` | no | — | — | Optional Idempotency-Key for safe retries |
 | `-o`, `--out` | `string` | no | — | — | Optional local WAV destination path to download immediately |
+
+### `video-studio music library add`
+
+Download (yt-dlp/curl), normalize to 48 kHz, measure, and index a track
+
+```bash
+video-studio music library add https://example.com/media.mp4 --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `URL` | `string` | yes | — | — | Source track URL (YouTube URL via yt-dlp or direct audio file URL via curl) |
+| `--license` | `string` | no | — | — | Required license id: youtube-audio-library, cc0, cc-by-4.0, pixabay, other-royalty-free |
+| `--attribution` | `string` | no | `` | — | Attribution line (required for cc-by-4.0; copied into SOURCES.md and YouTube description) |
+| `--mood` | `string` | no | `[]` | — | Mood tags (comma-separated or repeatable, e.g. --mood 'curious,investigative') |
+| `--title` | `string` | no | — | — | Optional track title override |
+| `--channel` | `string` | no | — | — | Optional creator/channel override |
+| `--license-url` | `string` | no | `` | — | License terms URL (required for other-royalty-free) |
+| `--license-text` | `string` | no | `` | — | Optional license summary text |
+| `--content-id-risk` | `string` | no | `` | — | Optional Content ID risk note |
+| `--bpm` | `number` | no | — | — | Optional BPM override (otherwise measured) |
+| `--local` | `boolean` | no | `false` | — | Operate directly on VS_MUSIC_LIBRARY_DIR without HTTP server |
+| `--library-dir` | `string` | no | — | — | Override VS_MUSIC_LIBRARY_DIR (implies --local) |
+
+### `video-studio music library list`
+
+List copyright-free music library tracks
+
+```bash
+video-studio music library list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--mood` | `string` | no | — | — | Filter by mood tag(s) |
+| `--license` | `string` | no | — | — | Filter by license id |
+| `--q` | `string` | no | — | — | Filter by title, channel, mood, or attribution substring |
+| `--local` | `boolean` | no | `false` | — | Read directly from VS_MUSIC_LIBRARY_DIR without HTTP server |
+| `--library-dir` | `string` | no | — | — | Override VS_MUSIC_LIBRARY_DIR (implies --local) |
+
+### `video-studio music library remove-from-index`
+
+Remove a track record from the music library index
+
+```bash
+video-studio music library remove-from-index <track-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `track_id` | `string` | yes | — | — | Track id from `video-studio music library list` |
+| `--delete-audio` | `boolean` | no | `false` | — | Also delete stored audio file |
+| `-y`, `--yes` | `boolean` | no | `false` | — | Skip confirmation prompt |
+| `--local` | `boolean` | no | `false` | — | Operate directly on VS_MUSIC_LIBRARY_DIR without HTTP server |
+| `--library-dir` | `string` | no | — | — | Override VS_MUSIC_LIBRARY_DIR (implies --local) |
+
+### `video-studio music library verify`
+
+Verify audio files, SHA-256 checksums, 48 kHz format, and license compliance
+
+```bash
+video-studio music library verify --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--track-id` | `string` | no | — | — | Verify a single track id |
+| `--local` | `boolean` | no | `false` | — | Verify directly in VS_MUSIC_LIBRARY_DIR without HTTP server |
+| `--library-dir` | `string` | no | — | — | Override VS_MUSIC_LIBRARY_DIR (implies --local) |
 
 ### `video-studio music list`
 
