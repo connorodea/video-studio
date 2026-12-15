@@ -702,6 +702,125 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
                 "metric_definitions": {},
             },
         )
+    if path == "/v1/analytics/unit-economics/definitions":
+        return httpx.Response(
+            200,
+            json={
+                "schema_version": "unit_economics.v1",
+                "cost_categories": ["job", "provider", "llm"],
+                "cost_item_statuses": ["estimated", "reconciled"],
+                "qa_statuses": ["verified", "missing"],
+                "revenue_statuses": ["available", "unavailable"],
+                "metric_definitions": {},
+            },
+        )
+    if path == "/v1/analytics/unit-economics/summary":
+        return httpx.Response(
+            200,
+            json={
+                "tenant_id": "99999999-9999-4999-8999-999999999999",
+                "overall": {
+                    "production_count": 0,
+                    "costs": {"total_usd": 0.0, "reconciled_usd": 0.0, "estimated_usd": 0.0},
+                    "denominators": {"completed_videos": 0, "usable_minutes": None},
+                    "cost_per_completed_video_usd": None,
+                    "cost_per_usable_minute_usd": None,
+                    "revenue": {
+                        "available_count": 0,
+                        "unavailable_count": 0,
+                        "total_authenticated_revenue_usd": None,
+                        "status": "unavailable",
+                    },
+                },
+                "by_format": {},
+                "schema_version": "unit_economics.v1",
+                "metric_definitions": {},
+            },
+        )
+    if path == "/v1/analytics/unit-economics/record":
+        return httpx.Response(
+            200,
+            json={
+                "record_id": "55555555-5555-4555-8555-555555555555",
+                "production_id": "11111111-1111-4111-8111-111111111111",
+                "job_id": "11111111-1111-4111-8111-111111111111",
+                "publication_receipt_id": None,
+                "video_format": "short",
+                "costs": {"total_usd": 0.0, "status": "reconciled", "by_category": {}, "items": []},
+                "unit_economics": {
+                    "cost_per_completed_video_usd": 0.0,
+                    "cost_per_usable_minute_usd": None,
+                    "denominators": {"completed_videos": 1, "usable_minutes": None},
+                },
+                "qa": {"status": "missing", "usable_minutes": None},
+                "revenue": {"status": "unavailable", "authenticated": False, "revenue_usd": None},
+                "feedback_loop_complete": False,
+                "schema_version": "unit_economics.v1",
+            },
+        )
+    if path.startswith("/v1/analytics/unit-economics/productions/"):
+        return httpx.Response(
+            200,
+            json={
+                "production_id": path.rsplit("/", 1)[-1],
+                "count": 0,
+                "records": [],
+                "summary": {"overall": {"production_count": 0}, "by_format": {}},
+                "schema_version": "unit_economics.v1",
+            },
+        )
+    if path.startswith("/v1/analytics/unit-economics/publications/"):
+        return httpx.Response(
+            200,
+            json={
+                "record_id": "55555555-5555-4555-8555-555555555555",
+                "production_id": "11111111-1111-4111-8111-111111111111",
+                "publication_receipt_id": path.rsplit("/", 1)[-1],
+                "video_format": "short",
+                "costs": {"total_usd": 0.0, "status": "reconciled", "by_category": {}, "items": []},
+                "unit_economics": {
+                    "cost_per_completed_video_usd": 0.0,
+                    "cost_per_usable_minute_usd": None,
+                    "denominators": {"completed_videos": 1, "usable_minutes": None},
+                },
+                "qa": {"status": "missing", "usable_minutes": None},
+                "revenue": {"status": "unavailable", "authenticated": False, "revenue_usd": None},
+                "feedback_loop_complete": False,
+                "schema_version": "unit_economics.v1",
+            },
+        )
+    if path.startswith("/v1/analytics/unit-economics/"):
+        if method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(
+            200,
+            json={
+                "record_id": path.rsplit("/", 1)[-1],
+                "production_id": "11111111-1111-4111-8111-111111111111",
+                "publication_receipt_id": None,
+                "video_format": "short",
+                "costs": {"total_usd": 0.0, "status": "reconciled", "by_category": {}, "items": []},
+                "unit_economics": {
+                    "cost_per_completed_video_usd": 0.0,
+                    "cost_per_usable_minute_usd": None,
+                    "denominators": {"completed_videos": 1, "usable_minutes": None},
+                },
+                "qa": {"status": "missing", "usable_minutes": None},
+                "revenue": {"status": "unavailable", "authenticated": False, "revenue_usd": None},
+                "feedback_loop_complete": False,
+                "schema_version": "unit_economics.v1",
+            },
+        )
+    if path == "/v1/analytics/unit-economics":
+        return httpx.Response(
+            200,
+            json={
+                "count": 0,
+                "records": [],
+                "summary": {"overall": {"production_count": 0}, "by_format": {}},
+                "schema_version": "unit_economics.v1",
+            },
+        )
     if path == "/v1/analytics/posts/sync":
         return httpx.Response(
             200,
@@ -4378,6 +4497,36 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     (
         "retention-timeline delete",
         lambda f: ["retention-timeline", "delete", "44444444-4444-4444-8444-444444444444", "--yes", "--json"],
+    ),
+    ("unit-economics definitions", lambda f: ["unit-economics", "definitions", "--json"]),
+    (
+        "unit-economics record",
+        lambda f: [
+            "unit-economics",
+            "record",
+            "--production-id",
+            "11111111-1111-4111-8111-111111111111",
+            "--no-final-qa",
+            "--json",
+        ],
+    ),
+    ("unit-economics list", lambda f: ["unit-economics", "list", "--json"]),
+    ("unit-economics summary", lambda f: ["unit-economics", "summary", "--json"]),
+    (
+        "unit-economics production",
+        lambda f: ["unit-economics", "production", "11111111-1111-4111-8111-111111111111", "--json"],
+    ),
+    (
+        "unit-economics publication",
+        lambda f: ["unit-economics", "publication", "22222222-2222-4222-8222-222222222222", "--json"],
+    ),
+    (
+        "unit-economics show",
+        lambda f: ["unit-economics", "show", "55555555-5555-4555-8555-555555555555", "--json"],
+    ),
+    (
+        "unit-economics delete",
+        lambda f: ["unit-economics", "delete", "55555555-5555-4555-8555-555555555555", "--yes", "--json"],
     ),
     ("watch", lambda f: ["watch", "j1", "--json"]),
     ("show", lambda f: ["show", "j1", "--out", str(f["out"]), "--json"]),

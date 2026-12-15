@@ -4188,6 +4188,7 @@ from video_studio.style_from_url_api import router as _style_from_url_router  # 
 from video_studio.team_api import router as _team_router  # noqa: E402
 from video_studio.tools_api import router as _tools_router  # noqa: E402
 from video_studio.transcript_cuts_api import build_router as _transcript_cuts_router  # noqa: E402
+from video_studio.unit_economics_api import router as _unit_economics_router  # noqa: E402
 from video_studio.upload_api import router as _upload_router  # noqa: E402
 from video_studio.visual_styles_api import router as _visual_styles_router  # noqa: E402
 from video_studio.voice_cloning_api import router as _voice_cloning_router  # noqa: E402
@@ -4198,6 +4199,7 @@ app.include_router(_upload_router)
 app.include_router(_post_analytics_router)
 app.include_router(_youtube_analytics_router)
 app.include_router(_retention_timeline_router)
+app.include_router(_unit_economics_router)
 app.include_router(_agent_memory_router)
 app.include_router(_caption_router)
 app.include_router(_clip_sourcing_router)

@@ -7141,3 +7141,79 @@ class Client:
         if cancel_path is not None:
             body["cancel_path"] = cancel_path
         return self._check(self.http.post("/v1/billing/checkout", json=body))
+
+    # ---------- Unit economics per production (VS-15-012) ----------
+
+    def unit_economics_definitions(self) -> dict:
+        """Canonical unit-economics metric definitions, cost categories, and schema version."""
+        return self._check(self._get("/v1/analytics/unit-economics/definitions"))
+
+    def record_unit_economics(self, body: dict) -> dict:
+        """Compute and idempotently persist production unit economics via POST /v1/analytics/unit-economics/record."""
+        return self._check(self.http.post("/v1/analytics/unit-economics/record", json=body))
+
+    def list_unit_economics(
+        self,
+        *,
+        production_id: str | None = None,
+        publication_receipt_id: str | None = None,
+        channel_profile_id: str | None = None,
+        video_format: str | None = None,
+        cost_status: str | None = None,
+        qa_status: str | None = None,
+        revenue_status: str | None = None,
+        feedback_loop_complete: bool | None = None,
+        limit: int = 100,
+    ) -> dict:
+        """List stored per-production unit economics records + format-separated summary."""
+        params: dict[str, object] = {"limit": limit}
+        if production_id:
+            params["production_id"] = production_id
+        if publication_receipt_id:
+            params["publication_receipt_id"] = publication_receipt_id
+        if channel_profile_id:
+            params["channel_profile_id"] = channel_profile_id
+        if video_format:
+            params["video_format"] = video_format
+        if cost_status:
+            params["cost_status"] = cost_status
+        if qa_status:
+            params["qa_status"] = qa_status
+        if revenue_status:
+            params["revenue_status"] = revenue_status
+        if feedback_loop_complete is not None:
+            params["feedback_loop_complete"] = str(feedback_loop_complete).lower()
+        return self._check(self._get("/v1/analytics/unit-economics", params=params))
+
+    def unit_economics_summary(
+        self,
+        *,
+        video_format: str | None = None,
+        channel_profile_id: str | None = None,
+        cost_status: str | None = None,
+    ) -> dict:
+        """Format-separated unit economics rollups with denominators and authorized revenue."""
+        params: dict[str, object] = {}
+        if video_format:
+            params["video_format"] = video_format
+        if channel_profile_id:
+            params["channel_profile_id"] = channel_profile_id
+        if cost_status:
+            params["cost_status"] = cost_status
+        return self._check(self._get("/v1/analytics/unit-economics/summary", params=params or None))
+
+    def get_production_unit_economics(self, production_id: str) -> dict:
+        """Fetch unit economics records linked to one production job (404 cross-tenant)."""
+        return self._check(self._get(f"/v1/analytics/unit-economics/productions/{production_id}"))
+
+    def get_publication_unit_economics(self, publication_id: str) -> dict:
+        """Fetch unit economics record linked to one publication receipt (404 cross-tenant)."""
+        return self._check(self._get(f"/v1/analytics/unit-economics/publications/{publication_id}"))
+
+    def get_unit_economics(self, record_id: str) -> dict:
+        """Fetch one stored unit economics record by ID (404 cross-tenant)."""
+        return self._check(self._get(f"/v1/analytics/unit-economics/{record_id}"))
+
+    def delete_unit_economics(self, record_id: str) -> None:
+        """Delete one stored unit economics record by ID (404 cross-tenant)."""
+        self._check(self.http.delete(f"/v1/analytics/unit-economics/{record_id}"))

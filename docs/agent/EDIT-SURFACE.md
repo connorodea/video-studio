@@ -607,6 +607,14 @@ the model to send that caption's present words.
 | `GET /v1/analytics/retention/timeline/{snapshot_id}` | `get_retention_timeline_snapshot` | |
 | `GET /v1/analytics/retention/timeline/jobs/{job_id}` | `get_job_retention_timeline` | |
 | `DELETE /v1/analytics/retention/timeline/{snapshot_id}` | none | Deleting a stored retention timeline snapshot is driven via the CLI (`retention-timeline delete --yes`), GraphQL, and MCP (`delete_retention_timeline_snapshot`). |
+| `GET /v1/analytics/unit-economics/definitions` | `get_unit_economics_definitions` | |
+| `POST /v1/analytics/unit-economics/record` | none | Computing and storing per-production unit economics records is driven via the CLI (`unit-economics record`) and MCP (`record_unit_economics`). |
+| `GET /v1/analytics/unit-economics` | `list_unit_economics` | |
+| `GET /v1/analytics/unit-economics/summary` | `get_unit_economics_summary` | |
+| `GET /v1/analytics/unit-economics/productions/{production_id}` | `get_production_unit_economics` | |
+| `GET /v1/analytics/unit-economics/publications/{publication_id}` | `get_publication_unit_economics` | |
+| `GET /v1/analytics/unit-economics/{record_id}` | `get_unit_economics` | |
+| `DELETE /v1/analytics/unit-economics/{record_id}` | none | Deleting a stored unit economics record is driven via the CLI (`unit-economics delete --yes`) and MCP (`delete_unit_economics`). |
 | `POST /v1/auth/magic-link/request` | none | Self-serve passwordless email login request belongs to the web auth flow, never an editing agent tool. |
 | `POST /v1/auth/magic-link/verify` | none | Redeeming a single-use magic-link login token sets a browser session cookie and belongs to the web auth flow. |
 | `POST /v1/auth/welcome/exchange` | none | Exchanging a completed Polar checkout session for a first-run browser session belongs to the web onboarding funnel. |

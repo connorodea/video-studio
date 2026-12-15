@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **765** `video-studio` commands.
+Auto-generated reference for all **773** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -163,6 +163,7 @@ Global flags work both before and after any subcommand.
 | [`transcript-cuts`](#transcript-cuts) | 4 | Remove filler words/retakes or delete transcript words to cut uploaded videos |
 | [`transitions`](#transitions) | 1 | List scene transitions for `make --transition` |
 | [`translate`](#translate) | 6 | Translate captions and manage terminology glossaries |
+| [`unit-economics`](#unit-economics) | 8 | Per-production cost per video and usable minute joined to revenue and platform metrics |
 | [`uploads`](#uploads) | 5 | Your uploaded source and voiceover files: list, show, add, put or delete |
 | [`version`](#version) | 1 | Show CLI version (use --json for machine output) |
 | [`visual-styles`](#visual-styles) | 7 | Per-job visual style presets and fal.ai model quality tiers: list, tiers, show, create, update, delete |
@@ -11463,6 +11464,128 @@ video-studio translate languages --json
 ```
 
 No command-specific arguments.
+
+
+## unit-economics
+
+Per-production cost per video and usable minute joined to revenue and platform metrics
+
+### `video-studio unit-economics definitions`
+
+Show canonical unit economics metric definitions and schema version
+
+```bash
+video-studio unit-economics definitions --json
+```
+
+No command-specific arguments.
+
+### `video-studio unit-economics delete`
+
+Delete one stored unit economics record (requires --yes)
+
+```bash
+video-studio unit-economics delete <record-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `record_id` | `string` | yes | — | — | unit economics record UUID |
+| `--yes` | `boolean` | no | `false` | — | confirm deletion without prompting |
+
+### `video-studio unit-economics list`
+
+List stored per-production unit economics records
+
+```bash
+video-studio unit-economics list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--production-id` | `string` | no | — | — | filter to one production job UUID |
+| `--publication-receipt-id` | `string` | no | — | — | filter to one publication receipt UUID |
+| `--channel-profile-id` | `string` | no | — | — | filter to one channel profile UUID |
+| `--video-format` | `string` | no | — | — | filter by video format (e.g. short, long_form) |
+| `--cost-status` | `string` | no | — | `reconciled`, `estimated`, `mixed` | filter by reconciled, estimated, or mixed |
+| `--qa-status` | `string` | no | — | `verified`, `missing` | filter by verified or missing final QA |
+| `--revenue-status` | `string` | no | — | `available`, `unavailable` | filter by available or unavailable revenue |
+| `--feedback-loop-complete` | `boolean` | no | `false` | — | only show productions with complete cost + format + receipt + platform metrics join |
+| `--limit` | `integer` | no | `100` | — | maximum records to return (1-500) |
+
+### `video-studio unit-economics production`
+
+Show unit economics records linked to one production job
+
+```bash
+video-studio unit-economics production <production-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `production_id` | `string` | yes | — | — | production job UUID |
+
+### `video-studio unit-economics publication`
+
+Show unit economics record joined to one publication receipt
+
+```bash
+video-studio unit-economics publication <publication-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `publication_id` | `string` | yes | — | — | publication receipt UUID |
+
+### `video-studio unit-economics record`
+
+Compute and persist unit economics for one production joined to publication receipt and metrics
+
+```bash
+video-studio unit-economics record --production-id <production-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--production-id` | `string` | yes | — | — | production job UUID (Job.id) |
+| `--publication-receipt-id` | `string` | no | — | — | publication receipt UUID (Publication.id) |
+| `--director-run-id` | `string` | no | — | — | optional Agentic Director run UUID |
+| `--youtube-analytics-id` | `string` | no | — | — | optional VS-12-007 YouTube Analytics record UUID |
+| `--retention-snapshot-id` | `string` | no | — | — | optional VS-15-011 retention snapshot UUID |
+| `--video-format` | `string` | no | — | — | explicit video format slug (e.g. short, long_form) |
+| `--completed-videos` | `integer` | no | — | — | completed videos denominator (>= 0) |
+| `--cost-items-file` | `string` | no | — | — | path to JSON array of recorded cost items (job\|provider\|llm) |
+| `--no-auto-collect-costs` | `boolean` | no | `false` | — | skip automatic cost collection from DB ledger/job result and use only --cost-items-file |
+| `--final-qa-file` | `string` | no | — | — | path to JSON final QA gate payload (measured duration + defects) |
+| `--no-final-qa` | `boolean` | no | `false` | — | explicitly record production with no final QA record (usable minutes stored as null) |
+| `--revenue-file` | `string` | no | — | — | path to JSON authenticated analytics revenue payload |
+| `--platform-metrics-file` | `string` | no | — | — | path to JSON authorized platform metrics payload |
+
+### `video-studio unit-economics show`
+
+Show one stored unit economics record by ID
+
+```bash
+video-studio unit-economics show <record-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `record_id` | `string` | yes | — | — | unit economics record UUID |
+
+### `video-studio unit-economics summary`
+
+Show format-separated unit economics rollups with denominators
+
+```bash
+video-studio unit-economics summary --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--video-format` | `string` | no | — | — | optional video format filter |
+| `--channel-profile-id` | `string` | no | — | — | optional channel profile UUID filter |
+| `--cost-status` | `string` | no | — | `reconciled`, `estimated`, `mixed` | optional cost status filter |
 
 
 ## uploads

@@ -1951,6 +1951,25 @@ video-studio retention-timeline delete <snapshot_id> --yes [--json]
 - Missing retention curves are stored explicitly as `retention_status: "unavailable"` with `null` ratios (never `0.0`), while preserving `retrieved_at` and `metric_definitions`.
 - Destructive deletes require `--yes` (exiting `2` without prompting otherwise); cross-tenant lookups return `404` (exit code `4`).
 
+## Unit economics per production (`video-studio unit-economics`)
+
+Compute and inspect per-production unit economics (cost per completed video and per usable minute, with recorded `job`, `provider`, and `llm` costs flagged `estimated` or `reconciled`), joined to publication receipts, QA usable-minute measurements, authenticated revenue, and post-publication platform metrics over `/v1/analytics/unit-economics/*`:
+
+```bash
+video-studio unit-economics definitions [--json]
+video-studio unit-economics record --production-id <job_id> [--publication-receipt-id <pub_id>] [--video-format long_form|short] [--cost-items-file costs.json] [--final-qa-file qa.json | --no-final-qa] [--revenue-file revenue.json] [--platform-metrics-file metrics.json] [--no-auto-collect-costs] [--json]
+video-studio unit-economics list [--production-id <id>] [--publication-receipt-id <id>] [--video-format <fmt>] [--cost-status reconciled|estimated|mixed] [--qa-status verified|missing] [--revenue-status available|unavailable] [--feedback-loop-complete] [--limit 100] [--json]
+video-studio unit-economics summary [--video-format <fmt>] [--channel-profile-id <id>] [--cost-status reconciled|estimated|mixed] [--json]
+video-studio unit-economics production <production_id> [--json]
+video-studio unit-economics publication <publication_id> [--json]
+video-studio unit-economics show <record_id> [--json]
+video-studio unit-economics delete <record_id> --yes [--json]
+```
+
+- Usable minutes equal measured MP4 duration less merged defect intervals recorded by the final QA gate; productions with no final QA record store `qa.status: "missing"` and `usable_minutes: null` (no `cost_per_usable_minute_usd`).
+- Revenue is stored only when an authenticated analytics source returns it (`authenticated: true`, `source`, `retrieved_at`); otherwise `revenue.status: "unavailable"` with `revenue_usd: null`. Estimated or inferred revenue is rejected with HTTP `422` (exit code `7`).
+- Destructive deletes require `--yes` (exiting `2` without prompting otherwise); cross-tenant lookups return `404` (exit code `4`).
+
 ## Repeatable Playwright demo capture (`video-studio demo-capture`)
 
 Capture scripted product workflows against deterministic synthetic fixtures (`@synthetic.invalid` / `@example.test`, zero live credentials), fail visibly with high-contrast red-bannered `diagnostic_frame.png` + `failure_report.json` on broken assertions, keep target controls 100% inside the `1080x1920` vertical frame, sync narration & captions, and record canonical `Timeline` `Asset` `Provenance` over `/v1/demo-captures/*`:

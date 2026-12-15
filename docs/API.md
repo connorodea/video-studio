@@ -858,6 +858,94 @@ Parameters: `Authorization` header; path `snapshot_id` (UUID).
 
 Responses: `204` — deleted; `404` — snapshot not found.
 
+## Unit economics per production (VS-15-012)
+
+Per-production unit economics (`unit_economics.v1`) sums recorded `job`, `provider`, and `llm` costs (each line item
+flagged `estimated` or `reconciled`), computes `cost_per_completed_video_usd` and `cost_per_usable_minute_usd` alongside
+their denominators, derives usable minutes from the delivered MP4 duration minus merged defect intervals from the final
+QA gate (returning `null` when no final QA record exists), stores revenue strictly from authenticated analytics sources
+(or `unavailable` with `null` — never estimated or inferred), and joins cost, format, and platform metrics on
+`(production_id, publication_receipt_id)`.
+
+### `GET /v1/analytics/unit-economics/definitions`
+
+Canonical unit-economics metric definitions, cost categories (`job`, `provider`, `llm`), cost status values
+(`estimated`, `reconciled`), QA statuses, revenue policy, and schema version (`unit_economics.v1`).
+
+Parameters: `Authorization` header.
+
+Responses: `200` — `{"schema_version", "cost_categories", "cost_item_statuses", "qa_statuses", "revenue_statuses", "metric_definitions"}`.
+
+### `POST /v1/analytics/unit-economics/record`
+
+Compute and idempotently upsert a unit-economics record for one tenant-owned production job (`production_id`), optionally
+joined to a `publication_receipt_id`, `director_run_id`, `youtube_analytics_record_id`, `retention_snapshot_id`, explicit
+`cost_items`, `final_qa` record, authenticated `revenue`, and `platform_metrics`. Unauthenticated or estimated/inferred
+revenue returns `422`. Cross-tenant resource references return `404`.
+
+Parameters: `Authorization` header; JSON body (`production_id`, optional `publication_receipt_id`, `director_run_id`,
+`youtube_analytics_record_id`, `retention_snapshot_id`, `video_format`, `completed_videos`, `cost_items`,
+`auto_collect_costs`, `final_qa`, `revenue`, `platform_metrics`).
+
+Responses: `200` — stored unit economics record; `404` — referenced production/receipt/analytics record not found;
+`422` — invalid cost, QA, revenue, or join payload.
+
+### `GET /v1/analytics/unit-economics`
+
+List tenant-owned per-production unit economics records plus a format-separated rollup summary.
+
+Parameters: `Authorization` header; optional query `production_id`, `publication_receipt_id`, `channel_profile_id`,
+`video_format`, `cost_status` (`reconciled|estimated|mixed`), `qa_status` (`verified|missing`),
+`revenue_status` (`available|unavailable`), `feedback_loop_complete` (bool), `limit` (`1..500`, default `100`).
+
+Responses: `200` — `{"count", "records", "summary", "schema_version", "metric_definitions"}`; `404` — unknown channel
+profile; `422` — invalid filter.
+
+### `GET /v1/analytics/unit-economics/summary`
+
+Format-separated aggregate unit economics rollups with denominators (`completed_videos`, `usable_minutes`),
+reconciled vs estimated cost subtotals, and authenticated revenue totals.
+
+Parameters: `Authorization` header; optional query `video_format`, `channel_profile_id`, `cost_status`.
+
+Responses: `200` — `{"tenant_id", "overall", "by_format", "schema_version", "metric_definitions"}`; `404` — unknown
+channel profile.
+
+### `GET /v1/analytics/unit-economics/productions/{production_id}`
+
+Unit economics records and joined feedback-loop summary for one tenant-owned production job. Another tenant's or unknown
+`production_id` returns `404`.
+
+Parameters: `Authorization` header; path `production_id` (UUID).
+
+Responses: `200` — `{"production_id", "job_id", "count", "records", "summary", "schema_version", "metric_definitions"}`;
+`404` — production not found.
+
+### `GET /v1/analytics/unit-economics/publications/{publication_id}`
+
+Unit economics and joined feedback-loop record for one tenant-owned publication receipt. Another tenant's or unknown
+`publication_id` returns `404`.
+
+Parameters: `Authorization` header; path `publication_id` (UUID).
+
+Responses: `200` — stored unit economics record; `404` — publication receipt or record not found.
+
+### `GET /v1/analytics/unit-economics/{record_id}`
+
+Inspect one tenant-owned unit economics record by ID. Another tenant's or unknown `record_id` returns `404`.
+
+Parameters: `Authorization` header; path `record_id` (UUID).
+
+Responses: `200` — stored unit economics record; `404` — record not found.
+
+### `DELETE /v1/analytics/unit-economics/{record_id}`
+
+Delete one tenant-owned unit economics record. Another tenant's or unknown `record_id` returns `404`.
+
+Parameters: `Authorization` header; path `record_id` (UUID).
+
+Responses: `204` — deleted; `404` — record not found.
+
 ### `GET /v1/account`
 
 The caller's tenant, plan limits and usage in the current billing period (the CLI dashboard shows it as quota
