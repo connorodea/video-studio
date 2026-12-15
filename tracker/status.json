@@ -1555,15 +1555,15 @@
       "updated": "2026-12-14"
     },
     "VS-15-012": {
-      "evidence": "",
+      "evidence": "Branch feat/p1-vs-15-012 (base 5db4ca7): ProductionUnitEconomicsRow + migration unit_economics_01 (single head, alembic check clean), unit_economics.py + offline Section 7 feedback-loop fixture, unit_economics_api.py (8 tenant-isolated routes), Client methods, Whop-style CLI `video-studio unit-economics` (8 subcommands), MCP parity (8 tools, 554 total), docs (API.md, CLI.md, CLI_REFERENCE.md, MCP.md, EDIT-SURFACE.md, README.md, llms.py). Verified with ruff clean (1,276 files), test_unit_economics + test_unit_economics_api + test_cli_unit_economics (38 passed), test_agent_surface + test_unit_economics_api + test_docs (49 passed, 1 skipped), test_director_* (573 passed), test_mcp*/security/route_auth/migration_heads/env_example (154 passed), CLI contract/JSON-sweep/Whop-style/catalog/groups (798 + 12 passed).",
       "linear_id": "",
       "note": "Implements spec section 6 (cost per completed video and per usable minute, revenue when authenticated analytics exist). Blocks the P1 feedback-loop slice in docs/agent/AIVIDIO_NATIVE_PRODUCTION_PROMPT.md section 7. Live metrics stay behind VS-12-007 authorization.",
       "phase": "P12",
       "priority": "P1",
       "prs": [],
-      "status": "Backlog",
+      "status": "In Review",
       "title": "Unit economics per production: cost per completed video and per usable minute, joined to authorized revenue and metrics",
-      "updated": "2026-12-14"
+      "updated": "2026-12-15"
     },
     "VS-13-015": {
       "evidence": "Branch feat/storyboard (base origin/main 381c4c7). Implemented Storyboard v1 planning layer on top of canonical Timeline and RenderSpec v1: src/video_studio/storyboard.py (Pydantic v2 models, Draft 2020-12 JSON Schema, RFC 6901 JSON-pointer validation, deterministic RenderSpec v1 compiler, 7-column Markdown/CSV import/export, offline draft planner), src/video_studio/storyboard_api.py (/v1/storyboards CRUD, validate, draft, import, approve, compile, render, export, GET /v1/schemas/storyboard/1, 4",

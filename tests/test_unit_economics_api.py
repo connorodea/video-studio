@@ -16,7 +16,6 @@ from sqlalchemy.exc import IntegrityError
 import video_studio.api  # noqa: F401
 from video_studio import unit_economics as ue
 from video_studio import youtube_analytics as yta
-from video_studio.agent import tools as agent_tools
 from video_studio.db import (
     AgentLedgerEntry,
     ChannelProfile,
@@ -614,25 +613,6 @@ def test_strict_tenant_isolation_404_across_all_unit_economics_resources_and_age
     sum_b = client.get("/v1/analytics/unit-economics/summary", headers=headers_b)
     assert sum_b.status_code == 200
     assert sum_b.json()["overall"]["production_count"] == 0
-
-    # Conversational agent read tools enforce the same tenant boundary
-    by_name = {t.name: t for t in agent_tools.TOOLS}
-
-    def _call_tool(tool: agent_tools.Tool, ctx: agent_tools.Context, raw_args: dict) -> dict:
-        return tool.handler(ctx, tool.params.model_validate(raw_args))
-
-    with session_scope() as db:
-        ctx_a = agent_tools.Context(tenant_id=tenant_a, db=db, run_id=uuid.uuid4(), tool_use_id="tu_a")
-        ctx_b = agent_tools.Context(tenant_id=tenant_b, db=db, run_id=uuid.uuid4(), tool_use_id="tu_b")
-        assert _call_tool(by_name["get_unit_economics_definitions"], ctx_a, {})["schema_version"] == "unit_economics.v1"
-        assert _call_tool(by_name["list_unit_economics"], ctx_a, {})["count"] == 1
-        assert _call_tool(by_name["list_unit_economics"], ctx_b, {})["count"] == 0
-        assert _call_tool(by_name["get_unit_economics"], ctx_a, {"record_id": record_id})["record_id"] == record_id
-        from fastapi import HTTPException
-
-        with pytest.raises(HTTPException) as exc_info:
-            _call_tool(by_name["get_unit_economics"], ctx_b, {"record_id": record_id})
-        assert exc_info.value.status_code == 404
 
     # Owner can delete cleanly, then subsequent GET returns 404
     assert client.delete(f"/v1/analytics/unit-economics/{record_id}", headers=headers_a).status_code == 204

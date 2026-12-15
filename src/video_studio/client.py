@@ -7204,16 +7204,20 @@ class Client:
 
     def get_production_unit_economics(self, production_id: str) -> dict:
         """Fetch unit economics records linked to one production job (404 cross-tenant)."""
-        return self._check(self._get(f"/v1/analytics/unit-economics/productions/{production_id}"))
+        return self._check(self._get(f"/v1/analytics/unit-economics/productions/{quote(str(production_id), safe='')}"))
 
     def get_publication_unit_economics(self, publication_id: str) -> dict:
         """Fetch unit economics record linked to one publication receipt (404 cross-tenant)."""
-        return self._check(self._get(f"/v1/analytics/unit-economics/publications/{publication_id}"))
+        return self._check(
+            self._get(f"/v1/analytics/unit-economics/publications/{quote(str(publication_id), safe='')}")
+        )
 
     def get_unit_economics(self, record_id: str) -> dict:
         """Fetch one stored unit economics record by ID (404 cross-tenant)."""
-        return self._check(self._get(f"/v1/analytics/unit-economics/{record_id}"))
+        return self._check(self._get(f"/v1/analytics/unit-economics/{quote(str(record_id), safe='')}"))
 
     def delete_unit_economics(self, record_id: str) -> None:
         """Delete one stored unit economics record by ID (404 cross-tenant)."""
-        self._check(self.http.delete(f"/v1/analytics/unit-economics/{record_id}"))
+        r = self.http.delete(f"/v1/analytics/unit-economics/{quote(str(record_id), safe='')}")
+        if r.is_error:
+            self._check(r)

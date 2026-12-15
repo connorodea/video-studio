@@ -607,13 +607,13 @@ the model to send that caption's present words.
 | `GET /v1/analytics/retention/timeline/{snapshot_id}` | `get_retention_timeline_snapshot` | |
 | `GET /v1/analytics/retention/timeline/jobs/{job_id}` | `get_job_retention_timeline` | |
 | `DELETE /v1/analytics/retention/timeline/{snapshot_id}` | none | Deleting a stored retention timeline snapshot is driven via the CLI (`retention-timeline delete --yes`), GraphQL, and MCP (`delete_retention_timeline_snapshot`). |
-| `GET /v1/analytics/unit-economics/definitions` | `get_unit_economics_definitions` | |
+| `GET /v1/analytics/unit-economics/definitions` | none | Reading unit-economics metric definitions and revenue policy is exposed via the CLI (`unit-economics definitions`) and MCP (`get_unit_economics_definitions`). |
 | `POST /v1/analytics/unit-economics/record` | none | Computing and storing per-production unit economics records is driven via the CLI (`unit-economics record`) and MCP (`record_unit_economics`). |
-| `GET /v1/analytics/unit-economics` | `list_unit_economics` | |
-| `GET /v1/analytics/unit-economics/summary` | `get_unit_economics_summary` | |
-| `GET /v1/analytics/unit-economics/productions/{production_id}` | `get_production_unit_economics` | |
-| `GET /v1/analytics/unit-economics/publications/{publication_id}` | `get_publication_unit_economics` | |
-| `GET /v1/analytics/unit-economics/{record_id}` | `get_unit_economics` | |
+| `GET /v1/analytics/unit-economics` | none | Listing per-production unit economics records is exposed via the CLI (`unit-economics list`) and MCP (`list_unit_economics`). |
+| `GET /v1/analytics/unit-economics/summary` | none | Format-separated unit economics rollups are exposed via the CLI (`unit-economics summary`) and MCP (`get_unit_economics_summary`). |
+| `GET /v1/analytics/unit-economics/productions/{production_id}` | none | Inspecting unit economics for one production job is exposed via the CLI (`unit-economics production`) and MCP (`get_production_unit_economics`). |
+| `GET /v1/analytics/unit-economics/publications/{publication_id}` | none | Inspecting unit economics joined to one publication receipt is exposed via the CLI (`unit-economics publication`) and MCP (`get_publication_unit_economics`). |
+| `GET /v1/analytics/unit-economics/{record_id}` | none | Inspecting one stored unit economics record is exposed via the CLI (`unit-economics show`) and MCP (`get_unit_economics`). |
 | `DELETE /v1/analytics/unit-economics/{record_id}` | none | Deleting a stored unit economics record is driven via the CLI (`unit-economics delete --yes`) and MCP (`delete_unit_economics`). |
 | `POST /v1/auth/magic-link/request` | none | Self-serve passwordless email login request belongs to the web auth flow, never an editing agent tool. |
 | `POST /v1/auth/magic-link/verify` | none | Redeeming a single-use magic-link login token sets a browser session cookie and belongs to the web auth flow. |

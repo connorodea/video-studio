@@ -42,7 +42,6 @@ from video_studio import (
     retention_timeline_api,
     storyboard_api,
     studio_api,
-    unit_economics_api,
     upload_api,
     youtube_analytics_api,
 )
@@ -373,36 +372,6 @@ class ListRetentionTimelineSnapshots(_Params):
 
 class RetentionTimelineSnapshotRef(_Params):
     snapshot_id: uuid.UUID
-
-
-class ListUnitEconomics(_Params):
-    production_id: uuid.UUID | None = None
-    publication_receipt_id: uuid.UUID | None = None
-    channel_profile_id: uuid.UUID | None = None
-    video_format: str | None = Field(default=None, min_length=1, max_length=32)
-    cost_status: Literal["reconciled", "estimated", "mixed"] | None = None
-    qa_status: Literal["verified", "missing"] | None = None
-    revenue_status: Literal["available", "unavailable"] | None = None
-    feedback_loop_complete: bool | None = None
-    limit: int = Field(default=50, ge=1, le=500)
-
-
-class UnitEconomicsSummaryQuery(_Params):
-    video_format: str | None = Field(default=None, min_length=1, max_length=32)
-    channel_profile_id: uuid.UUID | None = None
-    cost_status: Literal["reconciled", "estimated", "mixed"] | None = None
-
-
-class UnitEconomicsRecordRef(_Params):
-    record_id: uuid.UUID
-
-
-class ProductionEconomicsRef(_Params):
-    production_id: uuid.UUID
-
-
-class PublicationEconomicsRef(_Params):
-    publication_id: uuid.UUID
 
 
 class Remember(_Params):
@@ -890,48 +859,6 @@ def _get_job_retention_timeline(c: Context, p: JobRef) -> dict:
 
 def _get_retention_timeline_definitions(c: Context, _p: Nothing) -> dict:
     return retention_timeline_api.get_retention_timeline_definitions(c.tenant_id)
-
-
-def _get_unit_economics_definitions(c: Context, _p: Nothing) -> dict:
-    return unit_economics_api.get_unit_economics_definitions(c.tenant_id)
-
-
-def _list_unit_economics(c: Context, p: ListUnitEconomics) -> dict:
-    return unit_economics_api.list_unit_economics(
-        c.tenant_id,
-        c.db,
-        production_id=p.production_id,
-        publication_receipt_id=p.publication_receipt_id,
-        channel_profile_id=p.channel_profile_id,
-        video_format=p.video_format,
-        cost_status=p.cost_status,
-        qa_status=p.qa_status,
-        revenue_status=p.revenue_status,
-        feedback_loop_complete=p.feedback_loop_complete,
-        limit=p.limit,
-    )
-
-
-def _get_unit_economics_summary(c: Context, p: UnitEconomicsSummaryQuery) -> dict:
-    return unit_economics_api.get_unit_economics_summary(
-        c.tenant_id,
-        c.db,
-        video_format=p.video_format,
-        channel_profile_id=p.channel_profile_id,
-        cost_status=p.cost_status,
-    )
-
-
-def _get_production_unit_economics(c: Context, p: ProductionEconomicsRef) -> dict:
-    return unit_economics_api.get_production_unit_economics(p.production_id, c.tenant_id, c.db)
-
-
-def _get_publication_unit_economics(c: Context, p: PublicationEconomicsRef) -> dict:
-    return unit_economics_api.get_publication_unit_economics(p.publication_id, c.tenant_id, c.db)
-
-
-def _get_unit_economics_record(c: Context, p: UnitEconomicsRecordRef) -> dict:
-    return unit_economics_api.get_unit_economics_record(p.record_id, c.tenant_id, c.db)
 
 
 def _get_account(c: Context, _p: Nothing) -> dict:
@@ -1610,42 +1537,6 @@ _TOOLS = (
         "Canonical metric definitions and schema version for retention-at-timeline-events snapshots.",
         Nothing,
         _get_retention_timeline_definitions,
-    ),
-    Tool(
-        "get_unit_economics_definitions",
-        "Canonical metric definitions, cost categories, revenue policy, and schema version for unit economics.",
-        Nothing,
-        _get_unit_economics_definitions,
-    ),
-    Tool(
-        "list_unit_economics",
-        "Stored per-production unit economics joined to publication receipts, QA usable minutes, revenue, and metrics.",
-        ListUnitEconomics,
-        _list_unit_economics,
-    ),
-    Tool(
-        "get_unit_economics_summary",
-        "Format-separated unit economics rollups (cost per completed video and per usable minute with denominators).",
-        UnitEconomicsSummaryQuery,
-        _get_unit_economics_summary,
-    ),
-    Tool(
-        "get_production_unit_economics",
-        "Unit economics and feedback-loop records for one production job.",
-        ProductionEconomicsRef,
-        _get_production_unit_economics,
-    ),
-    Tool(
-        "get_publication_unit_economics",
-        "Unit economics and feedback-loop record joined to one publication receipt.",
-        PublicationEconomicsRef,
-        _get_publication_unit_economics,
-    ),
-    Tool(
-        "get_unit_economics",
-        "One stored per-production unit economics record by ID.",
-        UnitEconomicsRecordRef,
-        _get_unit_economics_record,
     ),
     Tool("get_costs", "This month's Claude and video provider spending on this account.", Nothing, _get_costs),
     Tool("get_account", "This account's plan, limits and usage this period.", Nothing, _get_account),
