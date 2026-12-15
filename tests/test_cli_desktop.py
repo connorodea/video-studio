@@ -40,6 +40,8 @@ if mode=='sleep':
     helper=subprocess.Popen(['sleep','90'])
     (root/'processes').write_text(f'{os.getpid()} {helper.pid}')
     helper.wait()
+    if helper.returncode == 0:
+        (root/'sleep-finished').write_text('the peer outlived its deadline')
 elif mode=='fail':
     sys.exit(41)
 elif mode=='short':
@@ -368,6 +370,8 @@ def test_timeout_and_signal_reap_stream_processes(peer, synthetic, monkeypatch, 
             proc = subprocess.run(["ps", "-p", pid, "-o", "stat="], capture_output=True, text=True)
             assert not proc.stdout.strip() or proc.stdout.strip().startswith("Z")
         assert not out.exists() and not list(peer.glob(".studio-proxy-*")), log.read_text(errors="replace")
+        # The deadline or the signal must stop the peer, not the end of its 90 s sleep.
+        assert not (peer / "sleep-finished").exists(), log.read_text(errors="replace")
     finally:
         if runner.poll() is None:
             runner.kill()
