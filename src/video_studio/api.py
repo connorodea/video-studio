@@ -4148,6 +4148,7 @@ from video_studio.direct_upload import router as _direct_upload_router  # noqa: 
 from video_studio.director_api import router as _director_router  # noqa: E402
 from video_studio.draft_api import router as _draft_router  # noqa: E402
 from video_studio.film_api import router as _film_router  # noqa: E402
+from video_studio.film_manifest_api import router as _film_manifest_router  # noqa: E402
 from video_studio.fish_agent_api import router as _fish_agent_router  # noqa: E402
 from video_studio.gallery_api import router as _gallery_router  # noqa: E402
 from video_studio.gdrive_api import router as _gdrive_router  # noqa: E402
@@ -4238,6 +4239,7 @@ app.include_router(_director_router)
 app.include_router(_dialogue_router)
 app.include_router(_draft_router)
 app.include_router(_film_router)
+app.include_router(_film_manifest_router)
 app.include_router(_webhook_router)
 app.include_router(_automation_router)
 app.include_router(_build_job_events_router())

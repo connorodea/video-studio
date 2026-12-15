@@ -708,3 +708,15 @@ the model to send that caption's present words.
 | `GET /v1/director/runs/{run_id}/log` | none | Inspecting one Agentic Director run's full production log (factcheck, critiques, costs, not_verified) is exposed via the CLI (`director log`) and MCP (`director_log`). |
 | `POST /v1/director/runs/{run_id}/approve` | none | Human editorial approval, rejection, or revision of an Agentic Director run stays with the user via the CLI (`director approve`) and MCP (`director_approve`). |
 | `GET /v1/director/runs/{run_id}/files/{filename}` | none | Binary publish-kit artifact download stays on the CLI (`director download`) and HTTP API. |
+| `POST /v1/film-manifests/references` | none | Registering locked film reference assets with rights metadata and SHA-256 is exposed via the CLI (`film-manifest refs register`) and MCP (`register_film_reference`). |
+| `GET /v1/film-manifests/references` | none | Listing locked film reference assets is exposed via the CLI (`film-manifest refs list`) and MCP (`list_film_references`). |
+| `GET /v1/film-manifests/references/{reference_id}` | none | Reading a locked film reference asset version is exposed via the CLI (`film-manifest refs show`) and MCP (`get_film_reference`). |
+| `GET /v1/film-manifests/references/{reference_id}/versions` | none | Listing immutable versions of a locked film reference asset is exposed via the CLI (`film-manifest refs versions`) and MCP (`list_film_reference_versions`). |
+| `POST /v1/film-manifests/references/{reference_id}/versions` | none | Appending a new immutable version to a locked film reference asset is exposed via the CLI (`film-manifest refs add-version`) and MCP (`add_film_reference_version`). |
+| `POST /v1/film-manifests` | none | Creating immutable version 1 of a FilmManifest is exposed via the CLI (`film-manifest create`) and MCP (`create_film_manifest`). |
+| `GET /v1/film-manifests` | none | Listing tenant FilmManifests is exposed via the CLI (`film-manifest list`) and MCP (`list_film_manifests`). |
+| `GET /v1/film-manifests/{film_id}` | none | Reading immutable Film State is exposed via the CLI (`film-manifest show`) and MCP (`get_film_manifest`). |
+| `GET /v1/film-manifests/{film_id}/versions` | none | Listing all immutable versions of a FilmManifest is exposed via the CLI (`film-manifest versions`) and MCP (`list_film_manifest_versions`). |
+| `POST /v1/film-manifests/{film_id}/versions` | none | Writing a new immutable FilmManifest version is exposed via the CLI (`film-manifest update`) and MCP (`create_film_manifest_version`). |
+| `POST /v1/film-manifests/{film_id}/validate` | none | Re-validating FilmManifest citations, anchor frames, and SHA-256 hashes is exposed via the CLI (`film-manifest validate`) and MCP (`validate_film_manifest`). |
+| `POST /v1/film-manifests/{film_id}/generation-requests/validate` | none | Validating a shot generation request contract (requiring start and end anchor frames on generative shots) is exposed via the CLI (`film-manifest check-generation`) and MCP (`validate_film_generation_request`). |

@@ -41,6 +41,7 @@ GROUP_MODULES: tuple[str, ...] = (
     "creative",
     "style_bible",
     "film",
+    "film_manifest",
     "tools",
     "model3d",
     "localize",

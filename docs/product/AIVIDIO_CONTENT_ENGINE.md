@@ -46,6 +46,8 @@ Use Remotion to produce animated typography, vector graphics, diagrams, original
 
 Use Higgsfield and compatible providers to generate reference-conditioned image and video assets. Maintain character sheets, locations, props, wardrobes, and anchor references in a persistent Film State. Validate drafts before production rendering.
 
+Implemented foundation (VS-15-009): immutable, versioned `FilmManifest` (`src/video_studio/film_manifest.py`, `/v1/film-manifests`, `video-studio film-manifest`, MCP tools) stores tenant-scoped Film State (`brief_hash`, `format_version`, `shot_plan`, canonical `timeline.py` `timeline_revision`, VS-14-001 `pipeline_chain_ref`, and SHA-256-locked `asset_references`), registers versioned `character_sheet`, `location`, `prop`, `wardrobe`, and `anchor_frame` references with renderable rights metadata and content hashes, and enforces start/end anchor frames on generative and hybrid shots via `ShotGenerationRequestContract`.
+
 **Goal:** Premium, character-driven cinematic storytelling.
 
 ### Mode C — Hybrid
@@ -165,7 +167,7 @@ Treat optimization hypotheses as experiments. Do not infer causal relationships 
 - Use authorized APIs for analytics and publishing.
 - Verify platform eligibility, disclosure, and monetization requirements against official current documentation; the video's forecasts and promotional claims should not be treated as authoritative.
 - Separate draft and final rendering, with per-production spending limits and bounded retries.
-- Preserve editable timelines and reference assets.
+- Preserve editable timelines and reference assets (`video_studio.timeline.Timeline` + immutable versioned `film_reference_assets` and `film_manifest_versions` in VS-15-009).
 - Avoid publishing without the authorized approval policy.
 - Keep provider credentials server-side and protect media access.
 

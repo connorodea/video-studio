@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **765** `video-studio` commands.
+Auto-generated reference for all **777** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -94,6 +94,7 @@ Global flags work both before and after any subcommand.
 | [`export`](#export) | 1 | Re-render a finished video as vertical, square or landscape |
 | [`exports`](#exports) | 3 | Export videos (1080p/1440p/2160p 4K, 4:5 portrait45, 30/60 fps, GIF, WebVTT, green-screen) & limits |
 | [`film`](#film) | 18 | No-voiceover animated films: styles, ideas, plan, approve, render, export |
+| [`film-manifest`](#film-manifest) | 12 | Versioned FilmManifest (Film State) with locked references and shot anchor frames |
 | [`fish-agent`](#fish-agent) | 11 | Fish Audio WhatsApp Voice Agent (docs/FISH_WHATSAPP_AGENT.md): setup, status, bind-whatsapp |
 | [`fonts`](#fonts) | 4 | Your caption fonts: list, upload (TTF/OTF), show or delete |
 | [`gallery`](#gallery) | 13 | First-party example gallery and remixable sample projects (/v1/gallery) |
@@ -4382,6 +4383,221 @@ video-studio film titles <film-id> --json
 | `film_id` | `string` | yes | — | — | — |
 | `--wait` | `boolean` | no | `false` | — | wait for the titles job to finish |
 | `--timeout` | `number` | no | `180.0` | — | wait timeout in seconds |
+
+
+## film-manifest
+
+Versioned FilmManifest (Film State) with locked references and shot anchor frames
+
+### `video-studio film-manifest check-generation`
+
+Validate and build a shot generation request contract (rejects generative shots without both anchors)
+
+```bash
+video-studio film-manifest check-generation <film-id> --shot <shot> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `film_id` | `string` | yes | — | — | film manifest UUID |
+| `--shot` | `string` | yes | — | — | shot_id from shot_plan |
+| `--version` | `integer` | no | — | — | specific immutable version number (>= 1) |
+| `--tier` | `string` | no | `draft` | `draft`, `final` | generation tier (draft or final) |
+| `--provider` | `string` | no | `unassigned` | — | provider adapter name |
+| `--model` | `string` | no | `unassigned` | — | model identifier |
+| `--width` | `integer` | no | `1920` | — | even pixel width (default 1920) |
+| `--height` | `integer` | no | `1080` | — | even pixel height (default 1080) |
+| `--config-file` | `string` | no | — | — | optional provider config JSON file |
+
+### `video-studio film-manifest create`
+
+Create version 1 of an immutable FilmManifest
+
+```bash
+video-studio film-manifest create --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--file` | `string` | no | — | — | path to JSON manifest payload |
+| `--title` | `string` | no | — | — | film title |
+| `--format-version` | `string` | no | — | — | format spec version |
+| `--brief-file` | `string` | no | — | — | path to structured brief JSON file |
+| `--brief-hash` | `string` | no | — | — | 64-hex SHA-256 brief hash |
+| `--timeline-revision` | `string` | no | — | — | canonical timeline revision |
+| `--timeline-file` | `string` | no | — | — | canonical Timeline JSON file |
+| `--shots-file` | `string` | no | — | — | JSON array of shot_plan items |
+| `--timeline-job-id` | `string` | no | — | — | optional linked job UUID |
+| `--film-record-id` | `string` | no | — | — | optional linked film UUID |
+| `--change-note` | `string` | no | — | — | reason for writing this version |
+
+### `video-studio film-manifest list`
+
+List this tenant's versioned film manifests
+
+```bash
+video-studio film-manifest list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--limit` | `integer` | no | `100` | — | maximum film manifests to return (1-500) |
+
+### `video-studio film-manifest refs add-version`
+
+Append a new immutable version to an existing locked reference asset
+
+```bash
+video-studio film-manifest refs add-version <reference-id> --rights-basis original --rights-record-id <rights-record-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `reference_id` | `string` | yes | — | — | locked reference UUID |
+| `--name` | `string` | no | — | — | human-readable reference name |
+| `--file` | `string` | no | — | — | local asset file to hash with SHA-256 |
+| `--sha256` | `string` | no | — | — | precomputed 64-hex SHA-256 content hash |
+| `--inline-bytes` | `boolean` | no | `false` | — | send file bytes as base64 for server-side hash verification |
+| `--rights-basis` | `string` | yes | — | `original`, `licensed`, `public_domain`, `customer-owned`, `cleared-commercial-license` | asset rights basis |
+| `--rights-record-id` | `string` | yes | — | — | rights/license record id |
+| `--license` | `string` | no | — | — | license label (defaults to rights-basis) |
+| `--source` | `string` | no | — | — | asset provenance source |
+| `--author` | `string` | no | — | — | asset author or creator attribution |
+| `--human-checked` | `boolean` | no | `false` | — | mark rights human-checked |
+| `--consent-sha256` | `string` | no | — | — | optional 64-hex consent attestation |
+| `--description` | `string` | no | — | — | optional asset description |
+| `--media-type` | `string` | no | — | — | MIME type (e.g. image/png) |
+| `--size-bytes` | `integer` | no | — | — | asset byte length when using --sha256 |
+| `--storage-uri` | `string` | no | — | — | optional asset storage URI |
+| `--metadata-file` | `string` | no | — | — | optional JSON metadata file |
+
+### `video-studio film-manifest refs list`
+
+List registered locked reference assets
+
+```bash
+video-studio film-manifest refs list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--category` | `string` | no | — | `character_sheet`, `location`, `prop`, `wardrobe`, `anchor_frame` | filter by reference category |
+| `--reference-id` | `string` | no | — | — | filter by reference UUID |
+| `--all-versions` | `boolean` | no | `false` | — | return every immutable version instead of latest only |
+| `--limit` | `integer` | no | `100` | — | maximum references to return (1-500) |
+
+### `video-studio film-manifest refs register`
+
+Register version 1 of a locked reference asset with rights and SHA-256
+
+```bash
+video-studio film-manifest refs register --category character_sheet --name my-item --rights-basis original --rights-record-id <rights-record-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--category` | `string` | yes | — | `character_sheet`, `location`, `prop`, `wardrobe`, `anchor_frame` | reference asset category |
+| `--name` | `string` | yes | — | — | human-readable reference name |
+| `--file` | `string` | no | — | — | local asset file to hash with SHA-256 |
+| `--sha256` | `string` | no | — | — | precomputed 64-hex SHA-256 content hash |
+| `--inline-bytes` | `boolean` | no | `false` | — | send file bytes as base64 for server-side hash verification |
+| `--rights-basis` | `string` | yes | — | `original`, `licensed`, `public_domain`, `customer-owned`, `cleared-commercial-license` | asset rights basis |
+| `--rights-record-id` | `string` | yes | — | — | rights/license record id |
+| `--license` | `string` | no | — | — | license label (defaults to rights-basis) |
+| `--source` | `string` | no | — | — | asset provenance source |
+| `--author` | `string` | no | — | — | asset author or creator attribution |
+| `--human-checked` | `boolean` | no | `false` | — | mark rights human-checked |
+| `--consent-sha256` | `string` | no | — | — | optional 64-hex consent attestation |
+| `--description` | `string` | no | — | — | optional asset description |
+| `--media-type` | `string` | no | — | — | MIME type (e.g. image/png) |
+| `--size-bytes` | `integer` | no | — | — | asset byte length when using --sha256 |
+| `--storage-uri` | `string` | no | — | — | optional asset storage URI |
+| `--metadata-file` | `string` | no | — | — | optional JSON metadata file |
+
+### `video-studio film-manifest refs show`
+
+Show one locked reference asset (latest or --version)
+
+```bash
+video-studio film-manifest refs show <reference-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `reference_id` | `string` | yes | — | — | locked reference UUID |
+| `--version` | `integer` | no | — | — | specific immutable version number (>= 1) |
+
+### `video-studio film-manifest refs versions`
+
+List all immutable versions of a locked reference asset
+
+```bash
+video-studio film-manifest refs versions <reference-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `reference_id` | `string` | yes | — | — | locked reference UUID |
+
+### `video-studio film-manifest show`
+
+Read immutable Film State for a film manifest (latest or --version)
+
+```bash
+video-studio film-manifest show <film-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `film_id` | `string` | yes | — | — | film manifest UUID |
+| `--version` | `integer` | no | — | — | specific immutable version number (>= 1) |
+
+### `video-studio film-manifest update`
+
+Write a new immutable FilmManifest version without mutating earlier ones
+
+```bash
+video-studio film-manifest update <film-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `film_id` | `string` | yes | — | — | film manifest UUID |
+| `--file` | `string` | no | — | — | path to JSON manifest payload |
+| `--title` | `string` | no | — | — | film title |
+| `--format-version` | `string` | no | — | — | format spec version |
+| `--brief-file` | `string` | no | — | — | path to structured brief JSON file |
+| `--brief-hash` | `string` | no | — | — | 64-hex SHA-256 brief hash |
+| `--timeline-revision` | `string` | no | — | — | canonical timeline revision |
+| `--timeline-file` | `string` | no | — | — | canonical Timeline JSON file |
+| `--shots-file` | `string` | no | — | — | JSON array of shot_plan items |
+| `--timeline-job-id` | `string` | no | — | — | optional linked job UUID |
+| `--change-note` | `string` | no | — | — | reason for writing this version |
+
+### `video-studio film-manifest validate`
+
+Re-validate manifest citations, anchor frames, and content hashes
+
+```bash
+video-studio film-manifest validate <film-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `film_id` | `string` | yes | — | — | film manifest UUID |
+| `--version` | `integer` | no | — | — | specific immutable version number (>= 1) |
+
+### `video-studio film-manifest versions`
+
+List all immutable versions of a film manifest
+
+```bash
+video-studio film-manifest versions <film-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `film_id` | `string` | yes | — | — | film manifest UUID |
 
 
 ## fish-agent

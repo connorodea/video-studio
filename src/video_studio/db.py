@@ -2455,6 +2455,99 @@ class DirectorRunEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class FilmReferenceAssetRow(Base):
+    """Immutable, versioned locked reference asset (character sheet, location, prop, wardrobe, or anchor frame)."""
+
+    __tablename__ = "film_reference_assets"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "reference_id", "version", name="uq_film_ref_assets_tenant_ref_ver"),
+        CheckConstraint("version >= 1", name="version_positive"),
+        CheckConstraint(
+            "category IN ('character_sheet', 'location', 'prop', 'wardrobe', 'anchor_frame')",
+            name="category_valid",
+        ),
+        CheckConstraint("length(content_sha256) = 64", name="sha256_len_64"),
+        CheckConstraint("size_bytes >= 0", name="size_bytes_nonneg"),
+        Index("ix_film_ref_assets_tenant_cat", "tenant_id", "category"),
+        Index("ix_film_ref_assets_tenant_ref", "tenant_id", "reference_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    reference_id: Mapped[uuid.UUID] = mapped_column()
+    version: Mapped[int] = mapped_column(Integer)
+    category: Mapped[str] = mapped_column(String(32))
+    name: Mapped[str] = mapped_column(String(160))
+    description: Mapped[str] = mapped_column(Text, default="", server_default="")
+    content_sha256: Mapped[str] = mapped_column(String(64))
+    media_type: Mapped[str] = mapped_column(
+        String(128), default="application/octet-stream", server_default="application/octet-stream"
+    )
+    size_bytes: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    storage_uri: Mapped[str | None] = mapped_column(Text, nullable=True)
+    rights_metadata: Mapped[dict] = mapped_column(JSON)
+    asset_metadata: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class FilmManifestRow(Base):
+    """Logical Film State header tracking latest immutable version for a tenant-owned film manifest (VS-15-009)."""
+
+    __tablename__ = "film_manifests"
+    __table_args__ = (
+        CheckConstraint("latest_version >= 1", name="latest_version_positive"),
+        Index("ix_film_manifests_tenant_updated", "tenant_id", "updated_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    latest_version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    timeline_job_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("jobs.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    film_record_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("films.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class FilmManifestVersionRow(Base):
+    """Strictly immutable, append-only version snapshot of a FilmManifest (VS-15-009)."""
+
+    __tablename__ = "film_manifest_versions"
+    __table_args__ = (
+        UniqueConstraint("film_id", "version", name="uq_film_manifest_versions_film_ver"),
+        UniqueConstraint("tenant_id", "film_id", "version", name="uq_film_manifest_versions_tenant_film_ver"),
+        CheckConstraint("version >= 1", name="version_positive"),
+        CheckConstraint("parent_version IS NULL OR parent_version < version", name="parent_lt_version"),
+        CheckConstraint("length(brief_hash) = 64", name="brief_hash_len_64"),
+        CheckConstraint("length(manifest_sha256) = 64", name="manifest_sha256_len_64"),
+        Index("ix_film_manifest_versions_tenant_film", "tenant_id", "film_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    film_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("film_manifests.id", ondelete="CASCADE"), index=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    parent_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    title: Mapped[str] = mapped_column(String(200))
+    brief_hash: Mapped[str] = mapped_column(String(64))
+    brief: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    format_version: Mapped[str] = mapped_column(String(64))
+    timeline_revision: Mapped[str] = mapped_column(String(128))
+    timeline_job_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("jobs.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    shot_plan: Mapped[list] = mapped_column(JSON)
+    asset_references: Mapped[list] = mapped_column(JSON)
+    pipeline_chain_ref: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    manifest_sha256: Mapped[str] = mapped_column(String(64))
+    change_note: Mapped[str] = mapped_column(Text, default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 @lru_cache
 def get_engine() -> Engine:
     settings = get_settings()

@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **546 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **558 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -838,6 +838,23 @@ The server registers **546 tools** (expanded from the original 46). Every REST r
 | `GET /v1/billing/plans` | `list_billing_plans` | Covered |
 | `GET /v1/billing/status` | `get_billing_status` | Covered |
 | `GET /v1/billing/usage` | `get_billing_usage` | Covered |
+
+### Film Manifest & Locked References (VS-15-009)
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `POST /v1/film-manifests/references` | `register_film_reference` | Covered |
+| `GET /v1/film-manifests/references` | `list_film_references` | Covered |
+| `GET /v1/film-manifests/references/{reference_id}` | `get_film_reference` | Covered |
+| `GET /v1/film-manifests/references/{reference_id}/versions` | `list_film_reference_versions` | Covered |
+| `POST /v1/film-manifests/references/{reference_id}/versions` | `add_film_reference_version` | Covered |
+| `POST /v1/film-manifests` | `create_film_manifest` | Covered |
+| `GET /v1/film-manifests` | `list_film_manifests` | Covered |
+| `GET /v1/film-manifests/{film_id}` | `get_film_manifest` | Covered |
+| `GET /v1/film-manifests/{film_id}/versions` | `list_film_manifest_versions` | Covered |
+| `POST /v1/film-manifests/{film_id}/versions` | `create_film_manifest_version` | Covered |
+| `POST /v1/film-manifests/{film_id}/validate` | `validate_film_manifest` | Covered |
+| `POST /v1/film-manifests/{film_id}/generation-requests/validate` | `validate_film_generation_request` | Covered |
 
 ### Intentionally Excluded Routes
 

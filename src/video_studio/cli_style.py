@@ -66,6 +66,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     "commissioning": "CREATE",
     "production": "CREATE",
     "film": "CREATE",
+    "film-manifest": "CREATE",
     "demo-capture": "CREATE",
     "motion-graphics": "CREATE",
     "public-tools": "CREATE",
@@ -337,6 +338,17 @@ _CURATED_EXAMPLES: dict[str, tuple[str, ...]] = {
     ),
     "self-avatars delete": (
         "video-studio self-avatars delete <avatar-id> --yes --json  # Purge avatar, recordings, and all renders",
+    ),
+    "film-manifest show": (
+        "video-studio film-manifest show <film-id> --json            # Read latest immutable FilmManifest version",
+        "video-studio film-manifest show <film-id> --version 1 --json # Read pinned v1 FilmManifest snapshot",
+    ),
+    "film-manifest refs register": (
+        "video-studio film-manifest refs register --category character_sheet --name 'Hero' "
+        "--file hero.png --rights-basis original --rights-record-id orig-001 --json",
+    ),
+    "film-manifest check-generation": (
+        "video-studio film-manifest check-generation <film-id> --shot shot_01 --tier draft --json",
     ),
 }
 

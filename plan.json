@@ -3172,7 +3172,7 @@
       "id": "VS-15-009",
       "title": "Film manifest: versioned film state with locked character, location, prop and wardrobe references and anchor frames",
       "phase": "P12",
-      "status": "Backlog",
+      "status": "In Review",
       "dependencies": [
         "VS-14-001",
         "VS-01-003"
@@ -3180,7 +3180,9 @@
       "todoist_id": "",
       "linear_id": "",
       "needs_decision": false,
-      "evidence": [],
+      "evidence": [
+        "Branch feat/p1-vs-15-009 (base origin/main 5db4ca7): implemented immutable versioned FilmManifest (tenant_id, brief/brief_hash, format_version, shot_plan, canonical timeline.py timeline_revision, VS-14-001 pipeline_chain_ref, SHA-256-locked asset_references, manifest_sha256) and append-only locked reference assets (character_sheet, location, prop, wardrobe, anchor_frame with renderable rights metadata and content_sha256) plus ShotGenerationRequestContract rejecting generative/hybrid shots without both start_anchor and end_anchor in src/video_studio/film_manifest.py, ORM rows in src/video_studio/db.py (FilmReferenceAssetRow, FilmManifestRow, FilmManifestVersionRow + before_update immutability guards), Alembic migration migrations/versions/film_manifest_01.py (single head, alembic upgrade head + alembic check clean), tenant-isolated REST API (/v1/film-manifests/* in src/video_studio/film_manifest_api.py, strict 404 cross-tenant), HTTP Client methods (client.py), Whop-style CLI group `video-studio film-manifest` (cli_film_manifest.py, 12 subcommands + --json + docs/CLI.md + docs/CLI_REFERENCE.md), 12 MCP tools (mcp_film_manifest.py, 558 total in docs/MCP.md), and docs (API.md, EDIT-SURFACE.md, README.md, llms.py, docs/product/AIVIDIO_CONTENT_ENGINE.md, docs/product/CONTENT_ENGINE_TRACEABILITY.md). Verified with VS_ENV_FILE=/dev/null VS_GATE_REMOTE=0: ruff format --check + ruff check clean (1275 files); alembic heads = film_manifest_01 + alembic check clean; tests/test_film_manifest.py + test_cli_film_manifest.py + test_migration_heads.py + test_route_auth_coverage.py + test_env_example.py + test_docs.py + test_security.py + test_agent_surface.py + test_cli_whop_style.py + test_cli_catalog.py + test_cli_groups.py (224 passed); full test_cli_json_sweep.py + core CLI suite (940 passed); MCP parity + director suite (635 passed)."
+      ],
       "acceptance": [
         "FilmManifest is immutable and versioned (tenant_id, brief hash, format version, shot plan, timeline revision, asset references with sha256); each change writes a new version and never mutates an earlier one (test)",
         "Character sheet, location, prop and wardrobe references are registered with rights metadata and a content hash; a shot cites them by id and version; a shot citing a missing or changed reference fails validation (positive and negative tests)",
